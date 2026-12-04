@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * End-to-end test: opens index.html from disk in headless Chromium, uploads a
+ * End-to-end test: opens template.html from disk in headless Chromium, uploads a
  * synthetic photo (test/make_sample.py), checks the automatic corner finder,
  * drags the four corner handles onto the marks, waits for the font and checks it.
  *
@@ -61,7 +61,7 @@ function check(name, ok, detail) {
   await page.route(OPENTYPE_URL, (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: otjs, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
 
-  await page.goto('file://' + path.join(ROOT, 'index.html'));
+  await page.goto('file://' + path.join(ROOT, 'template.html'));
   check('opentype.js loaded (integrity hash matches)', await page.evaluate(() => !!window.opentype));
 
   // upload, then let the page look for the corners on its own

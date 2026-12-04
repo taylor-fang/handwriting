@@ -2,35 +2,34 @@
 
 Turn a photo of your handwriting into a font.
 
-Paper Hand is a single web page. You print a sheet, write each letter in its box, take a photo, and the page makes a font from it. It was made for [Paper](https://github.com/taylor-fang/Paper), the writing app, whose side bar labels are written in a handwriting font called Paper Hand. With this page you can swap that font for your own handwriting. The font works anywhere else too: on a website, or installed on your computer.
+Paper Hand is a single web page, made for phones. Write the alphabet on any piece of paper, take a photo, and the page makes a font from it. No template, boxes or printer: lined, squared or blank paper all work. It was made for [Paper](https://github.com/taylor-fang/Paper), the writing app, whose side bar labels are written in a handwriting font called Paper Hand. With this page you can swap that font for your own handwriting. The font works anywhere else too: on a website, or installed on your computer.
 
-Everything happens inside your browser. Your photo is never uploaded anywhere.
-
-<p align="center"><img src="template/paper-hand-template.png" alt="The template: a sheet of 72 boxes, one per character, with a black square in each corner" width="360"></p>
+Everything happens inside your browser, including the small model that reads the letters. Your photo is never uploaded anywhere.
 
 ## Make your font
 
-Open the page (`index.html`, or wherever it is published) and follow the five steps.
+Open the page (`index.html`, or wherever it is published) on your phone and follow the four steps.
 
-1. **Print the template.** It is one page with a box for every small letter, capital and number, plus ten optional punctuation marks. There is a PDF for Letter paper and one for A4. Any print size works, as long as the four black squares in the corners are on the page. No printer? You can rule the same grid by hand: the page explains the measurements.
-2. **Write, then take a photo.** Write one character in each box with a dark pen, sitting on the light baseline like on lined paper. Small letters reach about the dotted line, and g, j, p, q and y hang below the baseline. Then take a photo of the whole sheet from straight above, or scan it.
-3. **Upload the photo and line up the corners.** The page looks for the four black squares by itself and puts a circle on each. Check that each circle sits on the middle of its square, and drag it there if not (a magnifier appears while you drag). Thin outlines show where every box will be cut; they should sit on the printed boxes.
-4. **Check the letters.** Every box is cut out, cleaned up and turned into smooth outlines. You see all of them at once. If strokes look broken or too thin, move the **Ink** slider right. If smudges or bits of line show up, move it left. **Clean specks** removes small dots of dust.
-5. **Try it, then download.** Type anything to see it in your handwriting, give your font a name, and download:
+1. **Write the alphabet.** On any paper, write `a` to `z`, then `A` to `Z`, then `0` to `9`, in that order, left to right, on as many lines as you like. Leave a little gap between letters.
+2. **Take a photo.** Tap *Take a photo* (or *Choose a photo* for one you already have). The page finds the writing, straightens it, splits it into letters and matches them to the alphabet.
+3. **Check the letters.** You see every letter at its real size. The page lists any it wants you to **write again**, and says why: it couldn't find one, one is hard to read or looks more like another letter, one runs off the edge of the photo, or a small letter is as tall as its capital (so `c` and `C` would look the same in the font). Write just those, in the order shown, on any paper, and take a photo of them: they replace the old ones, sized to match. Happy with a letter anyway? Tap it and choose *Keep it*. Tap any letter to write it again even if the page liked it.
+4. **Try it, then download.** Type anything to see it in your handwriting, give your font a name, and download:
    - **PaperHand.css**, ready to drop into Paper (see below),
    - **a .woff file**, for websites,
    - **an .otf file**, to install on your computer.
 
-Letters keep their real size and position: capitals stay taller than small letters, and descenders stay below the line, because everything is measured from the printed baseline in each box.
+Letters keep their real size and position: capitals stay taller than small letters, and descenders stay below the line, because each row's baseline is found from the letters that sit on it.
 
 ## Tips for a good photo
 
 - **Use a dark pen.** A black felt tip or gel pen is best. Pencil and light blue ink are too faint.
-- **Fill the box, but stay inside it.** Write at a comfortable size, and keep every stroke inside the box outline. Strokes that touch the outline may be cut off.
-- **Even light, no shadows.** Daylight near a window is ideal. Hold your phone so that neither it nor your hand casts a shadow on the sheet.
-- **Straight from above.** Hold the phone flat over the page. A little tilt is fine; the page straightens it out.
-- **Get the whole sheet in.** All four black squares must be in the photo. Lay the sheet flat on a plain surface.
-- **Sharp, not blurry.** Tap the screen to focus before you take the picture.
+- **Don't let letters touch.** Touching letters can usually be pulled apart, but a gap is safer.
+- **Keep small letters small.** The font copies your sizes.
+- **Even light, no shadows.** Daylight near a window is ideal. Shadows are mostly fine, but a hard shadow edge across the writing is not.
+- **Straight from above.** A little tilt is fine; so is a sideways or upside-down photo.
+- **Get all the writing in, and close enough.** Fill the picture with the writing rather than the whole table.
+
+Have a printed Paper Hand template from an earlier version? It still works: open `template.html`.
 
 ## Use your font in Paper
 
@@ -62,7 +61,7 @@ To use it in other apps, open the .otf file and install it (on a Mac, double-cli
 
 There is nothing to install and no build step. Any of these work:
 
-- **Open `index.html`** straight from your computer in a browser.
+- **Open `index.html`** straight from your computer in a browser. (Browsers don't allow background workers for files opened this way, so the page reads photos on the page itself; it works the same, but the page pauses for a moment.)
 - **GitHub Pages:** in this repository's settings on GitHub, under Pages, publish from the main branch. The page is then online for anyone.
 - **Any static web host**, or `python3 -m http.server` in this folder.
 
@@ -70,51 +69,66 @@ The page needs an internet connection once, to load [opentype.js](https://openty
 
 ## How it works
 
-- **Straightening.** The four corner marks are matched to their known positions on the template, which gives a perspective transform (a homography). Each box is then sampled from the photo as if it had been scanned flat, at 12 pixels per millimetre.
-- **Finding the ink.** Each box is compared with its own paper brightness, so uneven light across the sheet does not matter. The printed box lines and baseline are a light colour that falls below the ink threshold. Specks, stray printed lines and pinholes are cleaned up.
-- **Tracing.** The outline of the ink is followed pixel edge by pixel edge, smoothed, simplified and fitted with curves.
-- **Building the font.** One scale is used for every letter (your median capital becomes 700 units tall, out of 1000), so sizes stay true to your writing. Each glyph gets a little space on each side, set with the Letter spacing slider. The vertical metrics match Paper's own font (ascender 900, descender -300). opentype.js writes the font, and the page wraps it as WOFF.
+The page relies on one thing only: the order the characters were written in. That turns a hard job (reading handwriting) into an easy one (checking that each piece of ink fits the character expected there).
+
+- **Finding the ink.** Each pixel is compared with the paper around it (a local average that leaves the ink out), so shadows, coloured paper and light ruled or squared lines don't count. The dark table round the sheet is left out because it touches the edge of the photo.
+- **Taking out printed lines.** Ruling, a grid or a margin as dark as the pen are found as long straight runs at any slope within 6 degrees of level or upright, and erased where they are thin. Strokes that cross a line, or are clearly darker than it, stay, so letters written on a line keep their bottoms.
+- **Straightening.** The photo is turned so its longest straight things run across (lines first), then so the rows of letter-sized pieces line up; rows are found by fitting a line through each row's centres, so a slight slope or a sheet photographed at an angle is fine. Upside down is caught by asking the classifier whether the biggest letters read better turned round.
+- **Pieces to characters.** Within a row, pieces that sit over each other (an `i` and its dot, a broken stroke) are joined. The rest are matched to the expected order by dynamic programming: each piece, pair or three of neighbouring pieces can be one character, a too-wide piece can be cut in two at its thinnest column (touching letters), a stray mark can be skipped, and a character can be missing. Each choice costs `-log p` from the classifier, so the cheapest path is the most likely reading.
+- **The classifier.** A tiny CNN (5 convolutions, about 94,000 weights, 190 KB as float16 inside `js/model-weights.js`) trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) byclass, 700,000 handwritten letters and digits. It runs in plain JavaScript (`js/classify.js`), a few milliseconds per letter. Shapes that are the same letter in two sizes (`c`/`C`, `o`/`O`/`0`, `l`/`I`/`1` and others) are scored together, since the order says which is which. See `tools/train_classifier.py`.
+- **Notes.** A character gets a note when it is missing, when the classifier gives it less than a 6% chance (or is confident it is something else), when it touches the edge of the photo, or when a small letter is more than 90% as tall as its capital.
+- **Cutting out and tracing.** Each character is cut from the full-size photo (at twice its resolution when the writing is small), thresholded against the local paper again, cleaned of specks and pinholes, and traced into smooth outlines (`js/trace.js`), as before.
+- **Sizing.** One scale for the whole font: the median capital becomes 700 units tall. A rewrite photo is scaled to match by comparing its letters with how tall the same kinds of letters were in the first photo.
+- **Building the font.** As before: opentype.js writes the font, and the page wraps it as WOFF. Vertical metrics match Paper's own font (ascender 900, descender -300).
 
 The files:
 
 | File | What it is |
 |---|---|
 | `index.html` | The page |
-| `js/layout.js` | Where every box is on the template; shared by the page, the template builder and the tests |
-| `js/imaging.js` | Straightening, corner mark detection, thresholding and clean-up |
+| `js/app.js` | The page's steps, letter tiles and rewrite flow |
+| `js/freeform.js` | Finding, straightening and splitting the writing, and matching it to the alphabet |
+| `js/classify.js` | The letter classifier (a small CNN in plain JavaScript) |
+| `js/model-weights.js` | Its weights, made by `tools/train_classifier.py` |
+| `js/engine.js`, `js/worker.js` | Runs the reading in a Web Worker, so a phone stays responsive |
 | `js/trace.js` | Ink to smooth outlines |
 | `js/font.js` | Outlines to a font, WOFF and CSS |
-| `js/app.js` | The page's steps and controls |
-| `template/` | The printable template: PDF (Letter and A4), PNG (300 dpi) and SVG |
+| `template.html`, `js/template-app.js`, `js/layout.js`, `js/imaging.js`, `template/` | The older printed-template page |
+| `tools/train_classifier.py` | Trains the classifier on EMNIST |
 | `tools/build-template.js` | Rebuilds `template/` from `js/layout.js` |
-| `test/` | A synthetic photo maker and an end-to-end test |
+| `test/` | Synthetic photo makers and end-to-end tests |
 
 ## Development
 
-Changing the layout? Edit `js/layout.js`, then rebuild the template files (needs Node and Playwright with Chromium):
+The freeform page has three tests. `make_freeform.py` writes the alphabet with a handwriting-style font (any .ttf, for example from Google Fonts) on lined, squared, dotted or plain paper, and photographs it in perspective with uneven light, a shadow, blur, noise and JPEG. `freeform-check.js` runs the reader on such a photo in Node and scores it against where the letters really are. `freeform-e2e.js` opens the page on a phone-sized screen in headless Chromium, uploads the photo, writes the letters the page asks for into a second photo, uploads that, and checks the font and the CSS download. They need Python with Pillow and numpy, and Node with Playwright:
 
 ```sh
-node tools/build-template.js
+python3 test/make_freeform.py test/out/f1 --font IndieFlower-Regular.ttf --paper lined --skip kQ7
+node test/freeform-check.js test/out/f1
+node test/freeform-e2e.js test/out/f1 test/out/run --font IndieFlower-Regular.ttf
+node test/freeform-e2e.js test/out/f1 test/out/run-file --font IndieFlower-Regular.ttf --file
 ```
 
-The end-to-end test draws a fake filled-in sheet with a system font, photographs it in perspective (tilt, uneven light, blur, noise, JPEG), opens the page in headless Chromium, checks the automatic corner finder, drags the corner handles, and checks the font: all 62 letters and numbers with outlines, the .woff loading as a web font, descenders below the baseline, every glyph's top and bottom against where the ink really was, and the CSS against the shape of Paper's file. It needs Python with Pillow, numpy and fontTools, and Node with Playwright:
+`make_freeform.py` also takes `--rotate`, `--touch N` (letters written touching), `--dark-lines`, `--same-size` (small letters as tall as capitals), `--size` and `--chars`.
+
+To retrain the classifier, download EMNIST's `gzip.zip`, unzip the four `emnist-byclass-*` files into a folder, and run (needs numpy and PyTorch; about 30 minutes on a laptop CPU):
 
 ```sh
-python3 test/make_sample.py test/out/sample --seed 1
-node test/e2e.js test/out/sample test/out/run
-# optionally compare the CSS with Paper's real file:
-PAPER_CSS=../Paper/app/assets/PaperHand.css node test/e2e.js test/out/sample test/out/run
+python3 tools/train_classifier.py EMNIST_DIR --epochs 8
 ```
 
-`make_sample.py` takes `--tilt`, `--warp`, `--ink`, `--blur` and `--skip` to make harder photos. `node test/e2e.js SAMPLE OUT --detect` only checks the corner finder.
+The template page keeps its own test, `test/e2e.js` with `test/make_sample.py` (see the comments at the top of each). Changing the template layout? Edit `js/layout.js`, then rebuild the template files with `node tools/build-template.js`.
 
 ## Limitations
 
-- **The corner finder** works on clear photos of the whole sheet, tilted up to about 40 degrees, and reads sideways or upside-down photos the right way round. It gives up (and asks you to drag the circles) when a mark is cut off, in shadow, or when something else dark and square, like a phone, lies on the table next to the sheet. Dragging always works.
-- **One shape per character.** Handwriting changes letter shapes depending on their neighbours; a font has one shape for each character, and there is no kerning.
-- **Characters:** a to z, A to Z, 0 to 9 and ten punctuation marks. Accented letters are not on the template yet.
+- **Order matters.** The page matches what it finds to a to z, A to Z, 0 to 9 in reading order. Letters written out of order, in columns, or with extra words in between will be matched wrongly (and mostly flagged).
+- **Print, not joined-up writing.** Each character has to be a separate piece of ink, or close to it. Two touching letters can be cut apart; a whole word of cursive cannot.
+- **Tested on synthetic photos.** The tests use nine handwriting-style fonts and real EMNIST handwriting, laid out and photographed by a script, not real handwriting on a real phone. On 52 such photos (lined, squared, dotted and plain paper, dark ruling, tilted, sideways, upside down, touching letters, too-close crops), 99.7% of characters were placed correctly and a median of 2 per photo were flagged to write again. Real photos will turn up cases these don't.
+- **The classifier learned from American writers.** EMNIST comes from US census forms and students. Letter shapes far from those (a continental 1 or 7, a crossed z) can get "hard to read" notes; *Keep it* overrides them.
+- **One shape per character,** and no kerning, as before.
+- **Characters:** a to z, A to Z and 0 to 9. The punctuation marks from the template page are not read from free writing yet.
 - **Ink, not pressure.** Strokes are traced as solid shapes. Very light or very thin pens may need the Ink slider moved right.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Made for [Paper](https://github.com/taylor-fang/Paper). Fonts are built with [opentype.js](https://opentype.js.org) (MIT).
+MIT, see [LICENSE](LICENSE). Made for [Paper](https://github.com/taylor-fang/Paper). Fonts are built with [opentype.js](https://opentype.js.org) (MIT). The classifier is trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) (Cohen, Afshar, Tapson and van Schaik, 2017).

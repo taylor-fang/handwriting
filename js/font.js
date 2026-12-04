@@ -45,7 +45,9 @@
   function build(opentype, glyphs, opts) {
     opts = opts || {};
     var sb = Math.round(opts.spacing == null ? 45 : opts.spacing);
-    var s = unitsPerPixel(glyphs);
+    // one scale for every glyph; a glyph from a different photo (taken closer or further away)
+    // brings its own multiplier, g.scale, so it comes out the same size as the rest
+    var s = opts.unitsPerPixel || unitsPerPixel(glyphs);
     if (!s) throw new Error('Not enough letters found to size the font.');
     var list = [], metrics = {}, advances = [];
 
@@ -58,18 +60,18 @@
 
     glyphs.forEach(function (g) {
       if (!g.box || !g.contours || !g.contours.length) return;
-      var x0 = g.box.x0, base = g.baseline;
-      function X(x) { return Math.round((x - x0) * s + sb); }
-      function Y(y) { return Math.round((base - y) * s); }
+      var x0 = g.box.x0, base = g.baseline, gs = s * (g.scale || 1);
+      function X(x) { return Math.round((x - x0) * gs + sb); }
+      function Y(y) { return Math.round((base - y) * gs); }
       var path = new opentype.Path();
       g.contours.forEach(function (c) {
         path.moveTo(X(c.start[0]), Y(c.start[1]));
         c.curves.forEach(function (k) { path.curveTo(X(k[0]), Y(k[1]), X(k[2]), Y(k[3]), X(k[4]), Y(k[5])); });
         path.close();
       });
-      var adv = Math.round((g.box.x1 - g.box.x0) * s + 2 * sb);
+      var adv = Math.round((g.box.x1 - g.box.x0) * gs + 2 * sb);
       list.push(new opentype.Glyph({ name: g.name || g.ch, unicode: g.ch.charCodeAt(0), advanceWidth: adv, path: path }));
-      metrics[g.ch] = { advance: adv, yMin: Math.round((base - g.box.y1) * s), yMax: Math.round((base - g.box.y0) * s) };
+      metrics[g.ch] = { advance: adv, yMin: Math.round((base - g.box.y1) * gs), yMax: Math.round((base - g.box.y0) * gs) };
       if (/[a-z]/.test(g.ch)) advances.push(adv);
     });
 

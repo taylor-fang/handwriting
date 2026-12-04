@@ -1,18 +1,28 @@
 /*
- * Paper Hand page: wires the five steps together.
+ * Paper Hand page: photo of handwritten letters -> checked letters -> font.
  * State is on window.PaperHand.state, which also makes it easy to poke at from the console.
  */
 (function () {
   'use strict';
-  var L = window.PaperHandLayout, IM = window.PaperHandImaging, TR = window.PaperHandTrace, FB = window.PaperHandFont;
-  var K = 12; // pixels per millimetre when cutting out a box
-  var MAX_SIDE = 2800; // photos are scaled down to this before anything else
-  var CELLS = L.cells();
+  var FF = window.PaperHandFreeform, TR = window.PaperHandTrace, FB = window.PaperHandFont;
+  var ORDER = FF.ORDER.split('');
+  var MAX_SIDE = 3200; // photos are scaled down to this before anything else
+  var NAMES = {
+    '0': 'zero', '1': 'one', '2': 'two', '3': 'three', '4': 'four',
+    '5': 'five', '6': 'six', '7': 'seven', '8': 'eight', '9': 'nine',
+  };
 
   var state = {
-    canvas: null, gray: null, scale: 1, turns: 0, corners: null, auto: false, H: null,
-    samples: null, results: null,
-    threshold: 0.55, speck: 0.15, spacing: 45, name: 'Paper Hand',
+    engine: window.PaperHandEngine.create(),
+    main: null, // the first photo's result: every character
+    fixes: [], // photos of rewritten letters
+    override: {}, // ch -> { g, photo } from a rewrite photo
+    kept: {}, // ch -> true: the writer is happy with it despite a note
+    redoAnyway: {}, // ch -> true: the writer wants to write it again
+    shown: null, // the photo drawn in "See what was found"
+    sel: null,
+    busy: false,
+    threshold: 0.62, speck: 1, spacing: 45, name: 'Paper Hand',
     built: null, otf: null, woff: null, css: null, face: null, seq: 0, want: 0, ready: false,
   };
 
@@ -21,7 +31,7 @@
   function unlock(id) { $(id).classList.remove('waiting'); }
   function debounce(fn, ms) { var t; return function () { clearTimeout(t); t = setTimeout(fn, ms); }; }
 
-  /* ---------- step 3: the photo ---------- */
+  /* ---------- reading a photo ---------- */
 
   function loadViaImg(file) {
     return new Promise(function (resolve, reject) {
@@ -32,266 +42,386 @@
     });
   }
 
-  async function loadFile(file) {
-    if (!file) return;
-    note('cornerNote', 'Opening the photo.');
+  async function fileToGray(file) {
     var src;
     try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
-    catch (e) {
-      try { src = await loadViaImg(file); }
-      catch (err) { unlock('step3'); note('cornerNote', err.message + ' Try a JPEG or PNG.', 'warn'); return; }
-    }
+    catch (e) { src = await loadViaImg(file); }
     var w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
     var s = Math.min(1, MAX_SIDE / Math.max(w, h));
     var c = document.createElement('canvas');
     c.width = Math.round(w * s); c.height = Math.round(h * s);
-    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
-    state.turns = 0;
-    setImage(c, s);
+    var ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    var d = ctx.getImageData(0, 0, c.width, c.height).data, n = c.width * c.height, out = new Uint8ClampedArray(n);
+    for (var i = 0, j = 0; i < n; i++, j += 4) out[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+    return { w: c.width, h: c.height, data: out };
   }
 
-  function setImage(c, scale, turns) {
-    var photo = $('photo');
-    photo.width = c.width; photo.height = c.height;
-    photo.getContext('2d').drawImage(c, 0, 0);
-    state.canvas = photo;
-    state.scale = scale;
-    state.gray = IM.toGray(photo.getContext('2d').getImageData(0, 0, c.width, c.height));
-    $('overlay').setAttribute('viewBox', '0 0 ' + c.width + ' ' + c.height);
-    unlock('step3');
-    detect(turns || 0);
+  function showProgress(n, f, text) {
+    var suffix = n === 2 ? '2' : '';
+    $('progress' + suffix).classList.toggle('on', f != null);
+    if (f == null) return;
+    $('progressFill' + suffix).style.width = Math.round(f * 100) + '%';
+    $('progressLabel' + suffix).textContent = text || '';
   }
 
-  function rotate(turns) {
-    if (!state.canvas) return;
-    var src = state.canvas, c = document.createElement('canvas');
-    c.width = src.height; c.height = src.width;
-    var ctx = c.getContext('2d');
-    ctx.translate(c.width, 0); ctx.rotate(Math.PI / 2);
-    ctx.drawImage(src, 0, 0);
-    state.turns = (state.turns + 1) % 4; // quarter turns clockwise from the photo as uploaded
-    setImage(c, state.scale, turns);
-  }
-
-  // Find the corner marks. A sideways photo is turned (once each way at most), and a sheet
-  // that is upside down is read the right way round by checking where the box outlines fall.
-  function detect(turns) {
-    turns = turns || 0;
-    var found = IM.findMarks(state.gray, L.SPAN_W, L.SPAN_H, L.MARK);
-    if (!found && turns === 0 && IM.findMarks(IM.rotateGray(state.gray), L.SPAN_W, L.SPAN_H, L.MARK)) {
-      rotate(1); // the sheet is sideways in the photo
-      return;
+  // the first photo: the whole alphabet
+  async function readMain(file) {
+    if (!file || state.busy) return;
+    state.busy = true;
+    note('photoNote', '');
+    showProgress(1, 0.02, 'Opening the photo');
+    try {
+      var gray = await fileToGray(file);
+      var res = await state.engine.analyze(gray, { threshold: state.threshold, speck: state.speck }, function (f, t) { showProgress(1, f, t); });
+      if (state.main) state.engine.forget(state.main.id);
+      state.fixes.forEach(function (p) { state.engine.forget(p.id); });
+      prepare(res);
+      state.main = res; state.fixes = []; state.override = {}; state.kept = {}; state.redoAnyway = {}; state.sel = null;
+      state.shown = res;
+      var found = res.glyphs.filter(function (g) { return g.cut; }).length;
+      if (found < 8) {
+        note('photoNote', "I couldn't find the alphabet in this photo. Check that the writing is dark and sharp, and that all of it is in the picture, then try again.", 'warn');
+      } else note('photoNote', '');
+      unlock('step3');
+      render();
+      rebuildSoon();
+      if (found >= 8) $('step3').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) {
+      note('photoNote', 'Something went wrong reading the photo: ' + e.message, 'warn');
+    } finally {
+      showProgress(1, null);
+      state.busy = false;
+      $('camera').value = ''; $('pick').value = '';
     }
-    if (found) {
-      var q = found.corners, flipped = [q[2], q[3], q[0], q[1]];
-      var up = IM.gridScore(state.gray, IM.homography(L.marks(), q), CELLS);
-      var down = IM.gridScore(state.gray, IM.homography(L.marks(), flipped), CELLS);
-      state.corners = down > up ? flipped : q;
-      state.auto = true;
-      note('cornerNote', 'Found the four corner squares. Check that each circle sits on the middle of its square.', 'ok');
-    } else {
-      var w = state.gray.w, h = state.gray.h, mx = w * 0.12, my = h * 0.12;
-      state.corners = [[mx, my], [w - mx, my], [w - mx, h - my], [mx, h - my]];
-      state.auto = false;
-      note('cornerNote', "Couldn't find the corner squares by myself. Drag each circle onto the middle of its black square: the top-left circle goes on the top-left square of the sheet.", 'warn');
-    }
-    placeHandles();
-    straighten();
   }
 
-  function setCorners(corners) {
-    state.corners = corners.map(function (p) { return [p[0], p[1]]; });
-    placeHandles();
-    straighten();
-  }
-
-  var handles = Array.prototype.slice.call(document.querySelectorAll('.handle'));
-
-  function placeHandles() {
-    var W = state.canvas.width, H = state.canvas.height;
-    handles.forEach(function (el, i) {
-      el.style.left = (state.corners[i][0] / W * 100) + '%';
-      el.style.top = (state.corners[i][1] / H * 100) + '%';
-    });
-    drawOverlay();
-  }
-
-  // the corner quad, plus every box outline projected onto the photo
-  function drawOverlay() {
-    var svg = $('overlay'), q = state.corners;
-    var Hm = IM.homography(L.marks(), q), parts = [];
-    parts.push('<polygon points="' + q.map(function (p) { return p.join(','); }).join(' ') + '" fill="none" stroke="#8c6640" stroke-width="2" vector-effect="non-scaling-stroke"/>');
-    if (Hm) {
-      var d = '';
-      CELLS.forEach(function (c) {
-        var pts = [[c.x, c.y], [c.x + c.w, c.y], [c.x + c.w, c.y + c.h], [c.x, c.y + c.h]].map(function (p) { return IM.project(Hm, p[0], p[1]); });
-        d += 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('L') + 'Z';
+  // a photo of just the letters that needed writing again
+  async function readFix(file) {
+    if (!file || state.busy || !state.main) return;
+    var target = redoList();
+    if (!target.length) return;
+    state.busy = true;
+    note('redoNote', '');
+    showProgress(2, 0.02, 'Opening the photo');
+    try {
+      var gray = await fileToGray(file);
+      var res = await state.engine.analyze(gray, { target: target.join(''), threshold: state.threshold, speck: state.speck }, function (f, t) { showProgress(2, f, t); });
+      prepare(res);
+      var got = [], still = [];
+      res.glyphs.forEach(function (g) {
+        if (g.cut) { state.override[g.ch] = { g: g, photo: res }; delete state.redoAnyway[g.ch]; delete state.kept[g.ch]; got.push(g.ch); }
+        else still.push(g.ch);
       });
-      parts.push('<path d="' + d + '" fill="rgba(140,102,64,.06)" stroke="#c0392b" stroke-opacity=".75" stroke-width="1" vector-effect="non-scaling-stroke"/>');
+      sizeFix(res);
+      state.fixes.push(res);
+      state.shown = res;
+      if (!got.length) note('redoNote', "I couldn't find those letters in the photo. Write them in the order shown, with a dark pen, and try again.", 'warn');
+      else if (still.length) note('redoNote', 'Got ' + got.join(' ') + '. Still missing: ' + still.join(' ') + '.', 'warn');
+      else note('redoNote', 'Got ' + got.join(' ') + '.', 'ok');
+      render();
+      rebuildSoon();
+    } catch (e) {
+      note('redoNote', 'Something went wrong reading the photo: ' + e.message, 'warn');
+    } finally {
+      showProgress(2, null);
+      state.busy = false;
+      $('camera2').value = ''; $('pick2').value = '';
     }
-    svg.innerHTML = parts.join('');
   }
 
-  // dragging, with a magnifier so a fingertip doesn't hide the mark
-  var drag = null;
-  function pointerToImage(e) {
-    var r = state.canvas.getBoundingClientRect();
-    return [(e.clientX - r.left) / r.width * state.canvas.width, (e.clientY - r.top) / r.height * state.canvas.height];
+  function prepare(res) {
+    res.byCh = {};
+    res.glyphs.forEach(function (g) { res.byCh[g.ch] = g; g.photo = res; });
+    res.scale = 1;
+    res.capAdj = res.capPx;
   }
-  function clampPoint(p) {
-    return [Math.max(0, Math.min(state.canvas.width, p[0])), Math.max(0, Math.min(state.canvas.height, p[1]))];
+
+  // a rewrite photo was taken closer or further away: size its letters to match the first photo,
+  // judging its capital height by how tall the same kinds of letters were in the first photo
+  function sizeFix(res) {
+    var main = state.main, mainGlyphs = main.glyphs.filter(function (g) { return g.cut; });
+    var ratios = FF.heightRatios(mainGlyphs, main.capPx);
+    var cap = FF.capHeightFrom(res.glyphs.filter(function (g) { return g.cut; }), ratios);
+    res.capAdj = cap || res.capPx;
+    res.scale = res.capAdj && main.capPx ? main.capPx / res.capAdj : 1;
   }
-  handles.forEach(function (el) {
-    var i = +el.dataset.i;
-    el.addEventListener('pointerdown', function (e) {
-      if (!state.canvas) return;
-      e.preventDefault();
-      el.setPointerCapture(e.pointerId);
-      var p = pointerToImage(e);
-      drag = { i: i, dx: state.corners[i][0] - p[0], dy: state.corners[i][1] - p[1] };
-      el.classList.add('dragging');
-      showLoupe(i);
+
+  /* ---------- which letters to write again ---------- */
+
+  function active(ch) {
+    if (state.override[ch]) return state.override[ch].g;
+    return state.main && state.main.byCh[ch];
+  }
+
+  function capOf(g) { return g.photo.capAdj || g.photo.capPx; }
+
+  function notesFor(ch) {
+    var g = active(ch), out = [];
+    if (!g || !g.cut) return [{ code: 'missing', text: g && g.missing ? "Couldn't find it." : "Couldn't cut it out cleanly." }];
+    g.issues.forEach(function (s) { out.push(s); });
+    var size = state.sizeNotes && state.sizeNotes[ch];
+    if (size) out.push(size);
+    return out;
+  }
+
+  function computeSizeNotes() {
+    var list = [];
+    ORDER.forEach(function (ch) {
+      var g = active(ch);
+      if (g && g.cut && capOf(g)) list.push({ ch: ch, tall: (g.cut.baseline - g.cut.box.y0) / capOf(g) });
     });
-    el.addEventListener('pointermove', function (e) {
-      if (!drag || drag.i !== i) return;
-      var p = pointerToImage(e);
-      state.corners[i] = clampPoint([p[0] + drag.dx, p[1] + drag.dy]);
-      placeHandles();
-      showLoupe(i);
-    });
-    function end() {
-      if (!drag || drag.i !== i) return;
-      drag = null;
-      el.classList.remove('dragging');
-      $('loupe').style.display = 'none';
-      state.auto = false;
-      straighten();
+    state.sizeNotes = FF.sizeNotes(list);
+  }
+
+  function needsRedo(ch) {
+    if (state.kept[ch]) return false;
+    if (state.redoAnyway[ch]) return true;
+    return notesFor(ch).some(function (s) { return !s.soft; });
+  }
+
+  function redoList() { return ORDER.filter(needsRedo); }
+
+  /* ---------- drawing ---------- */
+
+  var tileEls = {};
+  var glyphCanvas = new WeakMap();
+
+  function maskCanvas(g) {
+    var c = glyphCanvas.get(g.cut);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = g.cut.w; c.height = g.cut.h;
+    var ctx = c.getContext('2d'), img = ctx.createImageData(g.cut.w, g.cut.h), d = img.data, m = g.cut.mask;
+    for (var i = 0; i < m.length; i++) { d[i * 4] = 20; d[i * 4 + 1] = 18; d[i * 4 + 2] = 15; d[i * 4 + 3] = m[i] ? 255 : 0; }
+    ctx.putImageData(img, 0, 0);
+    glyphCanvas.set(g.cut, c);
+    return c;
+  }
+
+  // one letter in a box, at its true size relative to the capitals, standing on a baseline
+  function drawGlyph(canvas, g) {
+    var ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    var base = H * 0.72;
+    ctx.fillStyle = 'rgba(140,102,64,.35)';
+    ctx.fillRect(0, Math.round(base), W, Math.max(1, Math.round(H / 100)));
+    if (!g || !g.cut) return;
+    var cap = capOf(g) || (g.cut.box.y1 - g.cut.box.y0), k = H * 0.5 / cap, b = g.cut.box;
+    var gw = (b.x1 - b.x0) * k, gh = (b.y1 - b.y0) * k;
+    if (gw > W * 0.92) { k *= W * 0.92 / gw; gw = W * 0.92; gh = (b.y1 - b.y0) * k; }
+    var x = (W - gw) / 2, y = base - (g.cut.baseline - b.y0) * k;
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(maskCanvas(g), b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, x, y, gw, gh);
+  }
+
+  function render() {
+    if (!state.main) return;
+    computeSizeNotes();
+    var box = $('tiles');
+    if (!box.children.length) {
+      ORDER.forEach(function (ch) {
+        var b = document.createElement('button'), cv = document.createElement('canvas'), sp = document.createElement('span');
+        b.type = 'button'; b.className = 'tile';
+        cv.width = 104; cv.height = 130;
+        sp.textContent = ch;
+        b.appendChild(cv); b.appendChild(sp); box.appendChild(b);
+        b.addEventListener('click', function () { select(state.sel === ch ? null : ch); });
+        tileEls[ch] = { el: b, canvas: cv, label: sp };
+      });
     }
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
-    el.addEventListener('keydown', function (e) {
-      var keys = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }, k = keys[e.key];
-      if (!k || !state.canvas) return;
-      e.preventDefault();
-      var r = state.canvas.getBoundingClientRect(), step = (e.shiftKey ? 10 : 1) * state.canvas.width / r.width;
-      state.corners[i] = clampPoint([state.corners[i][0] + k[0] * step, state.corners[i][1] + k[1] * step]);
-      placeHandles();
-      straightenSoon();
+    var found = 0;
+    ORDER.forEach(function (ch) {
+      var g = active(ch), t = tileEls[ch], redo = needsRedo(ch), hasNotes = notesFor(ch).some(function (s) { return !s.soft; });
+      if (g && g.cut) found++;
+      drawGlyph(t.canvas, g);
+      t.el.classList.toggle('missing', !(g && g.cut));
+      t.el.classList.toggle('flag', redo);
+      t.el.classList.toggle('kept', !!state.kept[ch] && hasNotes);
+      t.el.classList.toggle('new', !!state.override[ch]);
+      t.el.classList.toggle('sel', state.sel === ch);
+      t.el.setAttribute('aria-label', ch + (g && g.cut ? '' : ', missing') + (redo ? ', write it again' : ''));
     });
+    var redo = redoList();
+    $('summary').textContent = 'Found ' + found + ' of ' + ORDER.length + ' letters and numbers.' + (redo.length ? ' ' + redo.length + ' to write again.' : '');
+    $('redo').hidden = !redo.length;
+    $('alldone').hidden = !!redo.length || found < ORDER.length;
+    if (redo.length) {
+      $('redoChars').textContent = redo.join(' ');
+      // one line per kind of problem, so a long list stays short on a phone
+      var groups = [], byCode = {};
+      var label = {
+        missing: "Couldn't find", unsure: 'Hard to read', 'cut-off': 'Cut off by the edge of the photo',
+        'same-size': 'As tall as their capitals (write them smaller)', manual: 'You chose to write again',
+      };
+      redo.forEach(function (ch) {
+        var notes = notesFor(ch).filter(function (x) { return !x.soft; });
+        if (!notes.length) notes = [{ code: 'manual' }];
+        notes.forEach(function (x) {
+          if (x.code === 'looks-like') { groups.push({ text: ch + ' looks more like ' + x.other }); return; }
+          if (!byCode[x.code]) { byCode[x.code] = { code: x.code, chars: [] }; groups.push(byCode[x.code]); }
+          if (byCode[x.code].chars.indexOf(ch) < 0) byCode[x.code].chars.push(ch);
+        });
+      });
+      var ul = $('redoWhy');
+      ul.innerHTML = '';
+      groups.forEach(function (gr) {
+        var li = document.createElement('li');
+        if (gr.text) li.textContent = gr.text;
+        else {
+          var b = document.createElement('b');
+          b.textContent = (label[gr.code] || gr.code) + ': ';
+          li.appendChild(b);
+          li.appendChild(document.createTextNode(gr.chars.join(' ')));
+        }
+        ul.appendChild(li);
+      });
+    }
+    renderDetail();
+    drawSeen();
+  }
+
+  function select(ch) {
+    state.sel = ch;
+    ORDER.forEach(function (c) { tileEls[c].el.classList.toggle('sel', c === ch); });
+    renderDetail();
+    drawSeen();
+  }
+
+  function renderDetail() {
+    var ch = state.sel, el = $('detail');
+    el.classList.toggle('on', !!ch);
+    if (!ch) return;
+    var g = active(ch), notes = notesFor(ch);
+    drawGlyph($('detailCanvas'), g);
+    $('detailCh').textContent = '"' + ch + '"' + (state.override[ch] ? ' (rewritten)' : '');
+    var ul = $('detailWhy');
+    ul.innerHTML = '';
+    if (!notes.length) { var li0 = document.createElement('li'); li0.textContent = 'Looks good.'; ul.appendChild(li0); }
+    notes.forEach(function (s) { var li = document.createElement('li'); li.textContent = s.text; ul.appendChild(li); });
+    if (!(g && g.cut)) { var li2 = document.createElement('li'); li2.textContent = 'It will be left out of the font unless you write it again.'; ul.appendChild(li2); }
+    var redo = needsRedo(ch);
+    $('detailRedo').textContent = redo ? "Don't write it again" : 'Write it again';
+    $('detailKeep').hidden = !(g && g.cut) || !notes.some(function (s) { return !s.soft; }) || !!state.kept[ch];
+  }
+
+  $('detailRedo').addEventListener('click', function () {
+    var ch = state.sel;
+    if (!ch) return;
+    if (needsRedo(ch)) { delete state.redoAnyway[ch]; state.kept[ch] = true; }
+    else { state.redoAnyway[ch] = true; delete state.kept[ch]; }
+    render();
+  });
+  $('detailKeep').addEventListener('click', function () {
+    var ch = state.sel;
+    if (!ch) return;
+    state.kept[ch] = true; delete state.redoAnyway[ch];
+    render();
   });
 
-  function showLoupe(i) {
-    var loupe = $('loupe'), ctx = loupe.getContext('2d'), p = state.corners[i];
-    var r = state.canvas.getBoundingClientRect(), zoom = 3, size = loupe.width;
-    var span = size / zoom * state.canvas.width / r.width; // image pixels across the loupe
-    var onLeft = p[0] / state.canvas.width < 0.5; // show the loupe on the other side
-    loupe.style.left = onLeft ? 'auto' : '8px';
-    loupe.style.right = onLeft ? '8px' : 'auto';
-    loupe.style.display = 'block';
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(state.canvas, p[0] - span / 2, p[1] - span / 2, span, span, 0, 0, size, size);
-    ctx.strokeStyle = '#d33'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(size / 2, 0); ctx.lineTo(size / 2, size); ctx.moveTo(0, size / 2); ctx.lineTo(size, size / 2); ctx.stroke();
-  }
-
-  /* ---------- step 4: cut, threshold, clean ---------- */
-
-  var straightenSoon = debounce(straighten, 250);
-
-  function straighten() {
-    var Hm = IM.homography(L.marks(), state.corners);
-    if (!Hm) { note('cornerNote', 'Those corners overlap. Spread them out over the four black squares.', 'warn'); return; }
-    state.H = Hm;
-    state.samples = CELLS.map(function (c) { return IM.sampleRect(state.gray, Hm, c.cut, K); });
-    drawFlat();
-    unlock('step4');
-    processAll();
-  }
-
-  function drawFlat() {
-    var k = 2.5, pad = L.MARK / 2;
-    var s = IM.sampleRect(state.gray, state.H, { x: -pad, y: -pad, w: L.SPAN_W + L.MARK, h: L.SPAN_H + L.MARK }, k);
-    var c = $('flat'), img = new ImageData(s.w, s.h);
-    for (var i = 0; i < s.w * s.h; i++) { var v = s.data[i]; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
-    c.width = s.w; c.height = s.h;
-    c.getContext('2d').putImageData(img, 0, 0);
-  }
-
-  function processAll() {
-    if (!state.samples) return;
-    var speckPx = state.speck * K * K;
-    state.results = state.samples.map(function (s) { return IM.inkMask(s, state.threshold, speckPx); });
-    renderCells();
-    rebuildSoon();
-  }
-
-  var cellEls = [];
-  function renderCells() {
-    var box = $('cells');
-    if (!cellEls.length) {
-      CELLS.forEach(function (c) {
-        var d = document.createElement('div'), cv = document.createElement('canvas'), sp = document.createElement('span');
-        d.className = 'cell' + (c.required ? '' : ' optional');
-        sp.textContent = c.ch;
-        d.appendChild(cv); d.appendChild(sp); box.appendChild(d);
-        cellEls.push({ el: d, canvas: cv });
-      });
+  // the straightened photo with a box round every piece of writing
+  function drawSeen() {
+    var p = state.shown, c = $('seen');
+    if (!p || !p.work || !$('seenBox').open) return;
+    var maxW = 1400, k = Math.min(1, maxW / p.work.w);
+    var W = Math.round(p.work.w * k), H = Math.round(p.work.h * k);
+    if (c.width !== W || c.height !== H || c._photo !== p) {
+      c.width = W; c.height = H; c._photo = p;
+      var off = document.createElement('canvas');
+      off.width = p.work.w; off.height = p.work.h;
+      var octx = off.getContext('2d'), img = octx.createImageData(p.work.w, p.work.h), d = img.data;
+      for (var i = 0; i < p.work.data.length; i++) { var v = p.work.data[i]; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
+      octx.putImageData(img, 0, 0);
+      c._bg = off;
     }
-    var found = 0, extras = 0, missing = [];
-    state.results.forEach(function (r, i) {
-      var c = CELLS[i], ce = cellEls[i], cv = ce.canvas;
-      if (cv.width !== r.w) { cv.width = r.w; cv.height = r.h; }
-      var ctx = cv.getContext('2d'), img = ctx.createImageData(r.w, r.h), d = img.data;
-      for (var p = 0; p < r.w * r.h; p++) {
-        var on = r.mask[p];
-        d[p * 4] = on ? 20 : 255; d[p * 4 + 1] = on ? 18 : 253; d[p * 4 + 2] = on ? 15 : 248; d[p * 4 + 3] = 255;
-      }
-      ctx.putImageData(img, 0, 0);
-      var by = (c.baseline - c.cut.y) * K;
-      ctx.fillStyle = 'rgba(140,102,64,.45)';
-      ctx.fillRect(0, Math.round(by), r.w, 1.5);
-      ce.el.classList.toggle('missing', !r.box);
-      if (r.box) { if (c.required) found++; else extras++; }
-      else if (c.required) missing.push(c.ch);
+    var ctx = c.getContext('2d');
+    ctx.drawImage(c._bg, 0, 0, W, H);
+    ctx.lineWidth = Math.max(1.5, W / 500);
+    ctx.font = '600 ' + Math.max(12, Math.round(p.typH * k * 0.45)) + 'px Inter, sans-serif';
+    p.extras.forEach(function (r) {
+      ctx.strokeStyle = 'rgba(120,120,120,.8)';
+      ctx.strokeRect(r.x0 * k, r.y0 * k, (r.x1 - r.x0) * k, (r.y1 - r.y0) * k);
     });
-    var text = found + ' of 62 letters and numbers found, plus ' + extras + ' of ' + L.EXTRAS.length + ' optional marks.';
-    if (missing.length) text += ' Empty: ' + missing.join(' ') + '. Those boxes will be left out of the font.';
-    note('cellNote', text, missing.length ? 'warn' : 'ok');
+    p.glyphs.forEach(function (g) {
+      if (!g.rect) return;
+      var current = active(g.ch) === g, bad = current ? needsRedo(g.ch) : g.issues.some(function (s) { return !s.soft; });
+      var col = !current ? 'rgba(120,120,120,.8)' : bad ? '#d0661e' : '#2f8a3a';
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      var x = g.rect.x0 * k, y = g.rect.y0 * k, w = (g.rect.x1 - g.rect.x0) * k, h = (g.rect.y1 - g.rect.y0) * k;
+      ctx.lineWidth = state.sel === g.ch ? Math.max(3, W / 250) : Math.max(1.5, W / 500);
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillText(g.ch, x, Math.max(12, y - 3));
+    });
   }
 
-  /* ---------- step 5: the font ---------- */
+  $('seenBox').addEventListener('toggle', drawSeen);
+  $('seen').addEventListener('click', function (e) {
+    var p = state.shown, c = $('seen');
+    if (!p) return;
+    var r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * p.work.w, y = (e.clientY - r.top) / r.height * p.work.h;
+    var hit = null, pad = p.typH * 0.15;
+    p.glyphs.forEach(function (g) {
+      if (g.rect && x >= g.rect.x0 - pad && x <= g.rect.x1 + pad && y >= g.rect.y0 - pad && y <= g.rect.y1 + pad) hit = g;
+    });
+    if (hit) { select(hit.ch); tileEls[hit.ch].el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  });
+
+  /* ---------- the ink sliders: cut the letters out again ---------- */
+
+  var recutSoon = debounce(async function () {
+    if (!state.main || state.busy) return;
+    var photos = [state.main].concat(state.fixes);
+    try {
+      for (var i = 0; i < photos.length; i++) {
+        var p = photos[i], res = await state.engine.extract(p.id, { threshold: state.threshold, speck: state.speck });
+        res.glyphs.forEach(function (ng) {
+          var g = p.byCh[ng.ch];
+          if (g) g.cut = ng.cut;
+        });
+        p.capPx = res.capPx;
+        if (p === state.main) p.capAdj = res.capPx;
+      }
+      state.fixes.forEach(sizeFix);
+      render();
+      rebuildSoon();
+    } catch (e) { note('photoNote', e.message, 'warn'); }
+  }, 250);
+
+  /* ---------- the font ---------- */
 
   var buildSoon = debounce(function () { build(); }, 200);
   function rebuildSoon() { state.ready = false; state.want++; buildSoon(); }
 
   function glyphInputs() {
-    return state.results.map(function (r, i) {
-      var c = CELLS[i];
-      if (!r.box) return { ch: c.ch, box: null };
-      return {
-        ch: c.ch,
-        name: L.GLYPH_NAMES[c.ch] || c.ch,
-        contours: TR.trace(r.mask, r.w, r.h),
-        box: r.box,
-        baseline: (c.baseline - c.cut.y) * K,
-      };
+    var out = [];
+    ORDER.forEach(function (ch) {
+      var g = active(ch);
+      if (!g || !g.cut) return;
+      out.push({
+        ch: ch, name: NAMES[ch] || ch,
+        contours: TR.trace(g.cut.mask, g.cut.w, g.cut.h),
+        box: g.cut.box, baseline: g.cut.baseline,
+        scale: g.photo === state.main ? 1 : g.photo.scale,
+      });
     });
+    return out;
   }
 
   async function build() {
-    if (!state.results) return;
-    if (!window.opentype) { unlock('step5'); note('fontNote', 'The font builder (opentype.js) did not load. Check your internet connection and reload the page.', 'warn'); return; }
+    if (!state.main) return;
+    if (!window.opentype) { unlock('step4'); note('fontNote', 'The font builder (opentype.js) did not load. Check your internet connection and reload the page.', 'warn'); return; }
     var seq = ++state.seq, want = state.want;
     state.ready = false;
     setDownloads(false);
     var built, otf, woff;
     try {
-      built = FB.build(window.opentype, glyphInputs(), { familyName: state.name, spacing: state.spacing });
+      var inputs = glyphInputs();
+      if (inputs.length < 3 || !state.main.capPx) throw new Error('Not enough letters found yet.');
+      built = FB.build(window.opentype, inputs, { familyName: state.name, spacing: state.spacing, unitsPerPixel: 700 / state.main.capPx });
       otf = built.font.toArrayBuffer();
       woff = await FB.sfntToWoff(otf);
     } catch (e) {
-      unlock('step5');
+      unlock('step4');
       note('fontNote', 'Could not build the font: ' + e.message, 'warn');
       return;
     }
@@ -308,10 +438,10 @@
     $('try').style.fontFamily = stack;
     fitTextarea();
     document.querySelector('.paperbar').style.setProperty('--hand', stack);
-    unlock('step5');
+    unlock('step4');
     setDownloads(true);
-    var n = built.font.glyphs.length - 2;
-    note('fontNote', 'Font ready: ' + n + ' characters. PaperHand.css is ' + Math.round(state.css.length / 1024) + ' KB.', 'ok');
+    var n = built.font.glyphs.length - 2, missing = ORDER.length - n;
+    note('fontNote', 'Font ready: ' + n + ' characters' + (missing > 0 ? ' (' + missing + ' still missing, they will show in a fallback font)' : '') + '. PaperHand.css is ' + Math.round(state.css.length / 1024) + ' KB.', missing > 0 ? 'warn' : 'ok');
     state.ready = want === state.want; // false if more changes came in meanwhile
     document.dispatchEvent(new CustomEvent('paperhand:built'));
   }
@@ -338,23 +468,27 @@
 
   /* ---------- wiring ---------- */
 
-  $('file').addEventListener('change', function (e) { loadFile(e.target.files[0]); });
-  var drop = $('drop');
-  ['dragenter', 'dragover'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
-  ['dragleave', 'drop'].forEach(function (t) { drop.addEventListener(t, function () { drop.classList.remove('over'); }); });
-  drop.addEventListener('drop', function (e) { e.preventDefault(); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); });
-  $('redetect').addEventListener('click', function () { if (state.gray) detect(1); });
-  $('rotate').addEventListener('click', function () { rotate(1); }); // turn by hand: don't turn it back automatically
+  ['camera', 'pick'].forEach(function (id) { $(id).addEventListener('change', function (e) { readMain(e.target.files[0]); }); });
+  ['camera2', 'pick2'].forEach(function (id) { $(id).addEventListener('change', function (e) { readFix(e.target.files[0]); }); });
+  // a photo dropped anywhere on the page (desktop)
+  document.addEventListener('dragover', function (e) { e.preventDefault(); });
+  document.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files[0];
+    if (!f) return;
+    if (state.main && redoList().length && e.target.closest && e.target.closest('#redo')) readFix(f); else readMain(f);
+  });
+  $('restart').addEventListener('click', function () { $('step2').scrollIntoView({ behavior: 'smooth' }); $('pick').click(); });
 
   $('threshold').addEventListener('input', function (e) {
     state.threshold = +e.target.value;
     $('thresholdOut').textContent = Math.round(state.threshold * 100) + '%';
-    requestAnimationFrame(processAll);
+    recutSoon();
   });
   $('speck').addEventListener('input', function (e) {
     state.speck = +e.target.value;
-    $('speckOut').textContent = state.speck.toFixed(2);
-    requestAnimationFrame(processAll);
+    $('speckOut').textContent = state.speck.toFixed(1);
+    recutSoon();
   });
   $('spacing').addEventListener('input', function (e) {
     state.spacing = +e.target.value;
@@ -369,5 +503,5 @@
   $('getWoff').addEventListener('click', function () { if (state.woff) save(slug(state.name) + '.woff', state.woff, 'font/woff'); });
   $('getOtf').addEventListener('click', function () { if (state.otf) save(slug(state.name) + '.otf', state.otf, 'font/otf'); });
 
-  window.PaperHand = { state: state, setCorners: setCorners, detect: detect, build: build, K: K, cells: CELLS };
+  window.PaperHand = { state: state, readMain: readMain, readFix: readFix, redoList: redoList, build: build };
 })();
