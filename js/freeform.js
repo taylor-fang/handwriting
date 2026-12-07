@@ -22,7 +22,9 @@
   // on the page the classifier may load after this file (only when there is no worker)
   function classifier() { return CL || (CL = root.PaperHandClassify); }
 
-  var ORDER = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  // The page asks for capitals, small letters, digits; small letters first is read just as well.
+  var ORDER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  var ORDERS = [ORDER, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
   var DESCENDERS = 'gjpqyQJf';
   var CASE_PAIRS = ['cC', 'oO', 'sS', 'uU', 'vV', 'wW', 'xX', 'zZ'];
   var WORK_SIDE = 1200; // segmentation happens at this size; cutting out uses the full photo
@@ -561,8 +563,11 @@
 
   var COST = { miss: 5.0, extra: 3.5, extraTiny: 1.2, merge2: 0.8, merge3: 1.8, split: 1.2, floor: 1e-4 };
 
-  function align(units, target, scorer) {
-    var N = units.segs.length, T = target.length, INF = 1e9;
+  // free: whole rows of writing before the first character and after the last cost nothing (a title, a note)
+  function align(units, target, scorer, free) {
+    var N = units.segs.length, T = target.length, INF = 1e9, segs = units.segs;
+    function rowStart(i) { return i === 0 || segs[i - 1].row !== segs[i].row; }
+    function nextRow(i) { var k = i + 1; while (k < N && segs[k].row === segs[i].row) k++; return k; }
     var dp = [], from = [];
     for (var i = 0; i <= N; i++) { dp.push(new Float64Array(T + 1).fill(INF)); from.push(new Array(T + 1)); }
     dp[0][0] = 0;
@@ -574,6 +579,10 @@
     for (i = 0; i <= N; i++) for (var j = 0; j <= T; j++) {
       if (dp[i][j] >= INF) continue;
       if (i < N) relax(i, j, i + 1, j, units.segs[i].tiny ? COST.extraTiny : COST.extra, { kind: 'extra', seg: i });
+      if (free && i < N && rowStart(i) && (j === 0 || j === T)) {
+        var to = j === 0 ? nextRow(i) : N;
+        if (to > i) relax(i, j, to, j, 0, { kind: 'extra', seg: i, n: to - i });
+      }
       if (j < T) relax(i, j, i, j + 1, COST.miss, { kind: 'missing', ch: target[j] });
       if (i < N && j < T) {
         for (var k = 1; k <= 3 && i + k <= N; k++) {
@@ -598,11 +607,13 @@
    *   gray:  the whole photo, full size
    *   net:   PaperHandClassify.load(PaperHandModel)
    *   opts:  { target: 'abc...', threshold: 0.6, speck: 1, onProgress(fraction, text) }
+   *          Without a target, the whole alphabet in either order (ORDERS), with other writing
+   *          before or after it skipped.
    */
   function analyze(gray, net, opts) {
     opts = opts || {};
     classifier();
-    var target = (opts.target || ORDER).split('');
+    var targets = opts.target ? [opts.target] : ORDERS, target = targets[0].split('');
     var t = opts.threshold || 0.62;
     var progress = opts.onProgress || function () {};
     progress(0.05, 'Finding the writing');
@@ -715,10 +726,15 @@
           return best;
         },
       };
-      var al = align(units, target, scorer);
+      // every order the alphabet may be written in; the cheapest reading says which it was
+      var al = null;
+      targets.forEach(function (tg) {
+        var a = align(units, tg.split(''), scorer, !opts.target);
+        if (!al || a.cost < al.cost) { al = a; target = tg.split(''); }
+      });
       var glyphs = [], extras = [], found = 0, conf = 0;
       al.steps.forEach(function (st) {
-        if (st.kind === 'extra') { extras.push(segs[st.seg]); return; }
+        if (st.kind === 'extra') { for (var q = 0; q < (st.n || 1); q++) extras.push(segs[st.seg + q]); return; }
         if (st.kind === 'missing') { glyphs.push({ ch: st.ch, missing: true, issues: [{ code: 'missing', text: "Couldn't find it." }] }); return; }
         var comps = unitComps(st.seg, st.n || 1), row = segs[st.seg].row;
         if (st.kind === 'split') {
@@ -799,17 +815,31 @@
   }
 
   /*
-   * Small letters as tall as their capitals make a font where c and C look the same.
-   * list: [{ ch, tall }] where tall is the height above the baseline in capital heights
-   * (so letters from different photos compare). Returns { ch: note } for the small letters.
+   * Small letters as tall as their capitals make a font where c and C look the same. Rather
+   * than ask for them again, they are resized: a too-tall small letter shrinks to the writer's
+   * own small-letter height (from a, e, m, n, r, which look different from their capitals), and
+   * a too-small capital grows to the usual capital height.
+   *   list: [{ ch, tall }] where tall is the height above the baseline in capital heights
+   *   returns { ch: { scale, code: 'resized', soft: true, text } }
    */
-  function sizeNotes(list) {
+  function sizeFixes(list) {
     var by = {}, out = {};
     list.forEach(function (g) { by[g.ch] = g; });
+    var xs = 'aemnr'.split('').filter(function (c) { return by[c] && by[c].tall > 0; }).map(function (c) { return by[c].tall; });
+    var xh = xs.length ? median(xs) : 0.7;
+    if (!(xh > 0.4 && xh < 0.85)) xh = 0.7; // small letters all as tall as capitals: use a usual height
     CASE_PAIRS.forEach(function (pair) {
       var lo = by[pair[0]], up = by[pair[1]];
-      if (!lo || !up || !(up.tall > 0)) return;
-      if (lo.tall > up.tall * 0.9) out[pair[0]] = { code: 'same-size', text: 'It is as tall as "' + pair[1] + '". Write it smaller, so the two look different.' };
+      if (!lo || !up || !(up.tall > 0) || !(lo.tall > 0)) return;
+      var upTall = up.tall;
+      if (upTall < 0.85 && lo.tall > upTall * 0.9) {
+        out[pair[1]] = { scale: 1 / upTall, code: 'resized', soft: true, text: 'It was about as small as "' + pair[0] + '", so it was made capital-sized.' };
+        upTall = 1;
+      }
+      if (lo.tall > upTall * 0.9) {
+        var want = Math.min(xh, upTall * 0.8);
+        out[pair[0]] = { scale: want / lo.tall, code: 'resized', soft: true, text: 'It was as tall as "' + pair[1] + '", so it was made smaller to match your other small letters.' };
+      }
     });
     return out;
   }
@@ -964,7 +994,7 @@
   }
 
   return {
-    ORDER: ORDER, analyze: analyze, review: review, extract: extract, sizeNotes: sizeNotes,
+    ORDER: ORDER, ORDERS: ORDERS, analyze: analyze, review: review, extract: extract, sizeFixes: sizeFixes,
     heightRatios: heightRatios, capHeightFrom: capHeightFrom,
     // exposed for tests
     _: { skewAngle: skewAngle, frame: frame, components: components, background: background, shrink: shrink, removeLines: removeLines, COST: COST },

@@ -5,10 +5,6 @@
 (function () {
   'use strict';
   var FF = window.PaperHandFreeform, TR = window.PaperHandTrace, FB = window.PaperHandFont;
-  // headings switch to the owner's handwriting only once fonts/hand.woff has loaded (see index.html)
-  if (document.fonts && document.fonts.load) {
-    document.fonts.load('20px "Owner Hand"').then(function (f) { if (f.length) document.documentElement.classList.add('hand'); }, function () {});
-  }
   var ORDER = FF.ORDER.split('');
   var MAX_SIDE = 3200; // photos are scaled down to this before anything else
   // the font builder is only needed once there are letters, so it loads after the first photo is chosen
@@ -180,10 +176,13 @@
     var g = active(ch), out = [];
     if (!g || !g.cut) return [{ code: 'missing', text: g && g.missing ? "Couldn't find it." : "Couldn't cut it out cleanly." }];
     g.issues.forEach(function (s) { out.push(s); });
-    var size = state.sizeNotes && state.sizeNotes[ch];
+    var size = state.sizeFixes && state.sizeFixes[ch];
     if (size) out.push(size);
     return out;
   }
+
+  // c drawn as tall as C (and the like): resized, see FF.sizeFixes
+  function caseScale(ch) { var f = state.sizeFixes && state.sizeFixes[ch]; return f ? f.scale : 1; }
 
   function computeSizeNotes() {
     var list = [];
@@ -191,7 +190,7 @@
       var g = active(ch);
       if (g && g.cut && capOf(g)) list.push({ ch: ch, tall: (g.cut.baseline - g.cut.box.y0) / capOf(g) });
     });
-    state.sizeNotes = FF.sizeNotes(list);
+    state.sizeFixes = FF.sizeFixes(list);
   }
 
   function needsRedo(ch) {
@@ -227,7 +226,7 @@
     ctx.fillStyle = 'rgba(140,102,64,.35)';
     ctx.fillRect(0, Math.round(base), W, Math.max(1, Math.round(H / 100)));
     if (!g || !g.cut) return;
-    var cap = capOf(g) || (g.cut.box.y1 - g.cut.box.y0), k = H * 0.5 / cap, b = g.cut.box;
+    var cap = capOf(g) || (g.cut.box.y1 - g.cut.box.y0), k = H * 0.5 / cap * caseScale(g.ch), b = g.cut.box;
     var gw = (b.x1 - b.x0) * k, gh = (b.y1 - b.y0) * k;
     if (gw > W * 0.92) { k *= W * 0.92 / gw; gw = W * 0.92; gh = (b.y1 - b.y0) * k; }
     var x = (W - gw) / 2, y = base - (g.cut.baseline - b.y0) * k;
@@ -272,7 +271,7 @@
       var groups = [], byCode = {};
       var label = {
         missing: "Couldn't find", 'cut-off': 'Cut off by the edge of the photo',
-        'same-size': 'As tall as their capitals (write them smaller)', manual: 'You chose to rewrite',
+        manual: 'You chose to rewrite',
       };
       redo.forEach(function (ch) {
         var notes = notesFor(ch).filter(function (x) { return !x.soft; });
@@ -420,7 +419,7 @@
         ch: ch, name: NAMES[ch] || ch,
         contours: TR.trace(g.cut.mask, g.cut.w, g.cut.h),
         box: g.cut.box, baseline: g.cut.baseline,
-        scale: g.photo === state.main ? 1 : g.photo.scale,
+        scale: (g.photo === state.main ? 1 : g.photo.scale) * caseScale(ch),
       });
     });
     return out;
@@ -456,7 +455,7 @@
     var stack = '"' + family + '", Inter, sans-serif';
     $('try').style.fontFamily = stack;
     fitTextarea();
-    document.querySelector('.paperbar').style.setProperty('--hand', stack);
+    document.querySelector('.paperbar').style.setProperty('--built', stack);
     unlock('step4');
     setDownloads(true);
     var n = built.font.glyphs.length - 2, missing = ORDER.length - n;

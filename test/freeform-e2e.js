@@ -70,10 +70,8 @@ function check(name, ok, detail) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  // fonts/hand.woff (the owner's handwriting for the headings) is optional, so its 404 is fine
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
-    if (/status of 404|ERR_FILE_NOT_FOUND/.test(m.text()) && m.location() && /fonts\/hand\.woff$/.test(m.location().url || '')) return;
     errors.push(m.text());
   });
   const otjs = opentypeLocal();

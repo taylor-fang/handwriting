@@ -54,12 +54,11 @@ function main() {
     if (b && x >= b[0] - 3 && x <= b[2] + 3 && y >= b[1] - 3 && y <= b[3] + 3) right++;
     else wrong.push(g.ch);
   });
-  // the page's cross-photo size check (small letters as tall as their capitals)
-  var sizes = FF.sizeNotes(an.glyphs.filter(function (g) { return g.cut; }).map(function (g) { return { ch: g.ch, tall: (g.cut.baseline - g.cut.box.y0) / an.capPx }; }));
+  // the page's size fixes (small letters as tall as their capitals are resized, not flagged)
+  var sizes = FF.sizeFixes(an.glyphs.filter(function (g) { return g.cut; }).map(function (g) { return { ch: g.ch, tall: (g.cut.baseline - g.cut.box.y0) / an.capPx }; }));
   Object.keys(sizes).forEach(function (ch) {
     var g = an.glyphs.find(function (x) { return x.ch === ch; });
     g.issues.push(sizes[ch]);
-    if (rv.flagged.indexOf(ch) < 0) rv.flagged.push(ch);
   });
   var issues = an.glyphs.filter(function (g) { return g.issues && g.issues.length; }).map(function (g) {
     return g.ch + ':' + g.issues.map(function (s) { return s.code; }).join('+');
