@@ -8,7 +8,8 @@
  *
  * In a Web Worker (js/worker.js) a phone stays responsive while a photo is read. Opened
  * straight from disk (file://) browsers refuse workers, so the same code then runs on the
- * page itself, a moment after the progress note is shown.
+ * page itself, a moment after the progress note is shown. The page loads the classifier and
+ * its weights only then: with a worker they are downloaded by the worker alone.
  *
  * A result is plain data: { id, glyphs: [{ ch, missing, issues, p, kind, rect, row, guess,
  * cut: { mask, w, h, box, baseline } }], capPx, typH, rows, extras, work: { w, h, data } }.
@@ -53,6 +54,8 @@
 
   // one command; used by the worker and by the on-page fallback alike
   function handle(msg, progress) {
+    // on the page these load only if the worker can't be used (see needScripts)
+    CL = CL || self.PaperHandClassify; FF = FF || self.PaperHandFreeform; MODEL = MODEL || self.PaperHandModel;
     if (!net) net = CL.load(MODEL);
     if (msg.cmd === 'analyze') {
       var gray = { w: msg.w, h: msg.h, data: new Uint8ClampedArray(msg.buffer) };
@@ -71,6 +74,23 @@
     }
     if (msg.cmd === 'forget') { delete store[msg.photo]; return { res: {}, transfer: [] }; }
     throw new Error('Unknown command ' + msg.cmd);
+  }
+
+  // The page itself needs the classifier and its weights only when there is no worker
+  var loading = null;
+  function needScripts() {
+    if (loading) return loading;
+    var want = [['PaperHandClassify', 'js/classify.js'], ['PaperHandFreeform', 'js/freeform.js'], ['PaperHandModel', 'js/model-weights.js']];
+    loading = Promise.all(want.filter(function (x) { return !self[x[0]]; }).map(function (x) {
+      return new Promise(function (resolve, reject) {
+        var el = document.createElement('script');
+        el.src = x[1]; el.async = false;
+        el.onload = resolve;
+        el.onerror = function () { loading = null; reject(new Error('Could not load ' + x[1])); };
+        document.head.appendChild(el);
+      });
+    }));
+    return loading;
   }
 
   function create() {
@@ -95,12 +115,14 @@
     } catch (err) { worker = null; inline = true; }
 
     function runInline(msg, p) {
-      setTimeout(function () {
-        try {
-          var out = handle(msg, function (f, t) { if (p.onProgress) p.onProgress(f, t); });
-          out.res.id = p.photo; p.resolve(out.res);
-        } catch (e) { p.reject(e); }
-      }, 30);
+      needScripts().then(function () {
+        setTimeout(function () {
+          try {
+            var out = handle(msg, function (f, t) { if (p.onProgress) p.onProgress(f, t); });
+            out.res.id = p.photo; p.resolve(out.res);
+          } catch (e) { p.reject(e); }
+        }, 30);
+      }, p.reject);
     }
 
     function send(msg, onProgress, transfer) {

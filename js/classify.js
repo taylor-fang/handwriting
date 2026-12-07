@@ -1,7 +1,7 @@
 /*
  * Paper Hand letter classifier: a tiny CNN, run in plain JavaScript.
  *
- *   load(model)          decode the weights from js/model-weights.js (window.PaperHandModel)
+ *   load(model)          decode the int8 weights from js/model-weights.js (window.PaperHandModel)
  *   normalize(mask, w, h, box)  a cut-out character -> the 28x28 input the network expects
  *   classify(net, input) probabilities for the 62 characters (net.labels says which is which)
  *
@@ -30,46 +30,63 @@
     return new Uint8Array(Buffer.from(b64, 'base64'));
   }
 
+  // int8 weights with a float16 scale per output channel, then float16 biases (tools/train_classifier.py)
   function load(model) {
-    var bytes = decodeBase64(model.weights), n = bytes.length >> 1, all = new Float32Array(n);
-    for (var i = 0; i < n; i++) all[i] = halfToFloat(bytes[2 * i] | (bytes[2 * i + 1] << 8));
-    var at = 0, layers = model.layers.map(function (L) {
+    var bytes = decodeBase64(model.weights), at = 0;
+    function half(n) {
+      var out = new Float32Array(n);
+      for (var i = 0; i < n; i++, at += 2) out[i] = halfToFloat(bytes[at] | (bytes[at + 1] << 8));
+      return out;
+    }
+    var layers = model.layers.map(function (L) {
       var out = { type: L.type, in: L.in, out: L.out };
-      if (L.type === 'conv') {
-        out.w = all.subarray(at, at += L.out * L.in * 9);
-        out.b = all.subarray(at, at += L.out);
-      } else if (L.type === 'dense') {
-        out.w = all.subarray(at, at += L.out * L.in);
-        out.b = all.subarray(at, at += L.out);
-      }
+      if (L.type === 'pool') return out;
+      var per = L.in * (L.type === 'conv' ? 9 : 1), scale = half(L.out);
+      out.b = half(L.out);
+      out.w = new Float32Array(L.out * per);
+      for (var o = 0; o < L.out; o++) for (var k = 0; k < per; k++, at++) out.w[o * per + k] = ((bytes[at] << 24) >> 24) * scale[o];
       return out;
     });
     return { labels: model.labels, size: model.size, box: model.box, layers: layers, groups: model.groups || [] };
   }
 
   // 3x3 convolution, padding 1, then ReLU. x is [cin][s][s].
+  // Four output channels at a time, so each input pixel is read once for all four.
   function conv(x, s, L) {
-    var cin = L.in, cout = L.out, P = s + 2, pad = new Float32Array(cin * P * P), y = new Float32Array(cout * s * s);
-    for (var c = 0; c < cin; c++) for (var r = 0; r < s; r++) pad.set(x.subarray((c * s + r) * s, (c * s + r + 1) * s), (c * P + r + 1) * P + 1);
-    var acc = new Float32Array(s * s);
-    for (var o = 0; o < cout; o++) {
-      acc.fill(L.b[o]);
+    var cin = L.in, cout = L.out, P = s + 2, PP = P * P, ss = s * s, W = L.w;
+    var pad = new Float32Array(cin * PP), y = new Float32Array(cout * ss);
+    for (var c = 0; c < cin; c++) for (var r = 0; r < s; r++) pad.set(x.subarray((c * s + r) * s, (c * s + r + 1) * s), c * PP + (r + 1) * P + 1);
+    for (var o = 0, n = 1; o < cout; o += n) {
+      n = cout - o >= 4 ? 4 : 1;
+      var o0 = o * ss, o1 = o0 + ss, o2 = o1 + ss, o3 = o2 + ss;
+      var b0 = L.b[o], b1 = n > 1 ? L.b[o + 1] : 0, b2 = n > 2 ? L.b[o + 2] : 0, b3 = n > 3 ? L.b[o + 3] : 0;
+      for (var i = 0; i < ss; i++) { y[o0 + i] = b0; if (n === 4) { y[o1 + i] = b1; y[o2 + i] = b2; y[o3 + i] = b3; } }
       for (c = 0; c < cin; c++) {
-        var wo = (o * cin + c) * 9, base = c * P * P;
-        var w0 = L.w[wo], w1 = L.w[wo + 1], w2 = L.w[wo + 2], w3 = L.w[wo + 3], w4 = L.w[wo + 4];
-        var w5 = L.w[wo + 5], w6 = L.w[wo + 6], w7 = L.w[wo + 7], w8 = L.w[wo + 8];
+        var base = c * PP, wa = (o * cin + c) * 9, step = cin * 9;
+        var wb = n === 4 ? wa + step : -1, wc = n === 4 ? wa + 2 * step : -1, wd = n === 4 ? wa + 3 * step : -1;
+        var a0 = W[wa], a1 = W[wa + 1], a2 = W[wa + 2], a3 = W[wa + 3], a4 = W[wa + 4], a5 = W[wa + 5], a6 = W[wa + 6], a7 = W[wa + 7], a8 = W[wa + 8];
+        var e0 = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0, e5 = 0, e6 = 0, e7 = 0, e8 = 0;
+        var f0 = 0, f1 = 0, f2 = 0, f3 = 0, f4 = 0, f5 = 0, f6 = 0, f7 = 0, f8 = 0;
+        var g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0, g8 = 0;
+        if (wb >= 0) { e0 = W[wb]; e1 = W[wb + 1]; e2 = W[wb + 2]; e3 = W[wb + 3]; e4 = W[wb + 4]; e5 = W[wb + 5]; e6 = W[wb + 6]; e7 = W[wb + 7]; e8 = W[wb + 8]; }
+        if (wc >= 0) { f0 = W[wc]; f1 = W[wc + 1]; f2 = W[wc + 2]; f3 = W[wc + 3]; f4 = W[wc + 4]; f5 = W[wc + 5]; f6 = W[wc + 6]; f7 = W[wc + 7]; f8 = W[wc + 8]; }
+        if (wd >= 0) { g0 = W[wd]; g1 = W[wd + 1]; g2 = W[wd + 2]; g3 = W[wd + 3]; g4 = W[wd + 4]; g5 = W[wd + 5]; g6 = W[wd + 6]; g7 = W[wd + 7]; g8 = W[wd + 8]; }
         for (r = 0; r < s; r++) {
-          var a = base + r * P, b = a + P, d = b + P, k = r * s;
-          for (var q = 0; q < s; q++) {
-            acc[k + q] += w0 * pad[a + q] + w1 * pad[a + q + 1] + w2 * pad[a + q + 2]
-              + w3 * pad[b + q] + w4 * pad[b + q + 1] + w5 * pad[b + q + 2]
-              + w6 * pad[d + q] + w7 * pad[d + q + 1] + w8 * pad[d + q + 2];
+          var p = base + r * P, k = r * s;
+          for (var q = 0; q < s; q++, p++, k++) {
+            var v0 = pad[p], v1 = pad[p + 1], v2 = pad[p + 2], v3 = pad[p + P], v4 = pad[p + P + 1], v5 = pad[p + P + 2];
+            var v6 = pad[p + 2 * P], v7 = pad[p + 2 * P + 1], v8 = pad[p + 2 * P + 2];
+            y[o0 + k] += a0 * v0 + a1 * v1 + a2 * v2 + a3 * v3 + a4 * v4 + a5 * v5 + a6 * v6 + a7 * v7 + a8 * v8;
+            if (n === 4) {
+              y[o1 + k] += e0 * v0 + e1 * v1 + e2 * v2 + e3 * v3 + e4 * v4 + e5 * v5 + e6 * v6 + e7 * v7 + e8 * v8;
+              y[o2 + k] += f0 * v0 + f1 * v1 + f2 * v2 + f3 * v3 + f4 * v4 + f5 * v5 + f6 * v6 + f7 * v7 + f8 * v8;
+              y[o3 + k] += g0 * v0 + g1 * v1 + g2 * v2 + g3 * v3 + g4 * v4 + g5 * v5 + g6 * v6 + g7 * v7 + g8 * v8;
+            }
           }
         }
       }
-      var off = o * s * s;
-      for (var i = 0; i < s * s; i++) y[off + i] = acc[i] > 0 ? acc[i] : 0;
     }
+    for (i = 0; i < y.length; i++) if (y[i] < 0) y[i] = 0;
     return y;
   }
 

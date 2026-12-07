@@ -135,14 +135,31 @@ def export(model, path, stats):
     fb = model.fc.bias.detach().numpy()
     layers.append({'type': 'dense', 'in': int(fw.shape[1]), 'out': int(fw.shape[0])})
     blobs += [fw.ravel(), fb.ravel()]
-    flat = np.concatenate(blobs).astype('<f2')
-    b64 = base64.b64encode(flat.tobytes()).decode('ascii')
-    meta = {'labels': LABELS, 'size': 28, 'box': 24, 'layers': layers, 'count': int(flat.size)}
+    write_weights(path, layers, blobs, stats)
+
+
+def write_weights(path, layers, blobs, stats):
+    """blobs: weights, bias, weights, bias... (float). Written as int8 weights with one
+    float16 scale per output channel, and float16 biases: about 1 byte per weight."""
+    parts, count, k = [], 0, 0
+    for L in layers:
+        if L['type'] == 'pool':
+            continue
+        w = np.asarray(blobs[k], dtype=np.float32).reshape(L['out'], -1)
+        b = np.asarray(blobs[k + 1], dtype=np.float32)
+        k += 2
+        scale = np.maximum(np.abs(w).max(axis=1), 1e-8) / 127
+        q = np.clip(np.round(w / scale[:, None]), -127, 127).astype(np.int8)
+        parts += [scale.astype('<f2').tobytes(), b.astype('<f2').tobytes(), q.tobytes()]
+        count += w.size + b.size
+    data = b''.join(parts)
+    b64 = base64.b64encode(data).decode('ascii')
+    meta = {'labels': LABELS, 'size': 28, 'box': 24, 'layers': layers, 'format': 'int8', 'count': count}
     meta.update(stats)
     with open(path, 'w') as f:
         f.write('/*\n * Paper Hand letter classifier weights, made by tools/train_classifier.py from EMNIST byclass.\n')
-        f.write(' * %d float16 weights. Test accuracy: %.1f%% exact, %.1f%% ignoring look-alike case pairs.\n */\n'
-                % (flat.size, stats['test_acc'] * 100, stats['test_group_acc'] * 100))
+        f.write(' * %d weights, int8 with a scale per channel. Test accuracy: %.1f%% exact, %.1f%% ignoring look-alike case pairs.\n */\n'
+                % (count, stats['test_acc'] * 100, stats['test_group_acc'] * 100))
         f.write('(function (root) {\n  var M = ' + json.dumps(meta) + ';\n')
         f.write('  M.weights = "' + b64 + '";\n')
         f.write("  if (typeof module === 'object' && module.exports) module.exports = M; else root.PaperHandModel = M;\n")

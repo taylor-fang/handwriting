@@ -16,14 +16,16 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./classify.js'));
-  else root.PaperHandFreeform = factory(root.PaperHandClassify);
-})(typeof self !== 'undefined' ? self : this, function (CL) {
+  else root.PaperHandFreeform = factory(root.PaperHandClassify, root);
+})(typeof self !== 'undefined' ? self : this, function (CL, root) {
   'use strict';
+  // on the page the classifier may load after this file (only when there is no worker)
+  function classifier() { return CL || (CL = root.PaperHandClassify); }
 
   var ORDER = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
   var DESCENDERS = 'gjpqyQJf';
   var CASE_PAIRS = ['cC', 'oO', 'sS', 'uU', 'vV', 'wW', 'xX', 'zZ'];
-  var WORK_SIDE = 1600; // segmentation happens at this size; cutting out uses the full photo
+  var WORK_SIDE = 1200; // segmentation happens at this size; cutting out uses the full photo
 
   /* ---------- small image helpers ---------- */
 
@@ -192,12 +194,20 @@
   function warp(src, srcF, fr, outF, fill, noEdge) {
     var w = Math.ceil(fr.w / outF), h = Math.ceil(fr.h / outF), out = new Float32Array(w * h), A = fr.A;
     var edge = noEdge ? null : new Uint8Array(w * h), m = 1.5 + 3 * outF / srcF;
+    var sw = src.w, sh = src.h, d = src.data, k = outF / srcF;
+    var dxu = A[0] * k, dyu = A[3] * k; // source step per output pixel
     for (var v = 0; v < h; v++) {
-      var Y = (v + 0.5) * outF;
-      for (var u = 0; u < w; u++) {
-        var X = (u + 0.5) * outF, sx = (A[0] * X + A[1] * Y + A[2]) / srcF, sy = (A[3] * X + A[4] * Y + A[5]) / srcF;
-        out[v * w + u] = bilinear(src, sx, sy, fill);
-        if (edge && (sx < m || sy < m || sx > src.w - m || sy > src.h - m)) edge[v * w + u] = 1;
+      var Y = (v + 0.5) * outF, X0 = 0.5 * outF;
+      var sx = (A[0] * X0 + A[1] * Y + A[2]) / srcF, sy = (A[3] * X0 + A[4] * Y + A[5]) / srcF;
+      for (var u = 0, i = v * w; u < w; u++, i++, sx += dxu, sy += dyu) {
+        var x = sx - 0.5, y = sy - 0.5, x0 = Math.floor(x), y0 = Math.floor(y);
+        if (x0 < 0 || y0 < 0 || x0 >= sw - 1 || y0 >= sh - 1) out[i] = fill;
+        else {
+          var fx = x - x0, fy = y - y0, o = y0 * sw + x0;
+          var a = d[o] + (d[o + 1] - d[o]) * fx, b = d[o + sw] + (d[o + sw + 1] - d[o + sw]) * fx;
+          out[i] = a + (b - a) * fy;
+        }
+        if (edge && (sx < m || sy < m || sx > sw - m || sy > sh - m)) edge[i] = 1;
       }
     }
     return { w: w, h: h, data: out, edge: edge };
@@ -300,18 +310,20 @@
       for (var a = 0; a < A; a++) for (var b = 0; b < B; b++) {
         if (m2[at(a, b)] || (b > 0 && m2[at(a, b - 1)]) || (b < B - 1 && m2[at(a, b + 1)])) thick[at(a, b)] = 1;
       }
+      var off = new Int32Array(A + 1), sa = across ? 1 : w2, sb = across ? w2 : 1; // index = a * sa + b * sb
       slopes.forEach(function (sl) {
         var lo = Math.floor(Math.min(0, -sl * (A - 1))), hi = Math.ceil(Math.max(B - 1, B - 1 - sl * (A - 1)));
+        for (var a1 = 0; a1 <= A; a1++) off[a1] = Math.round(sl * a1);
         for (var b0 = lo; b0 <= hi; b0++) {
           var start = -1, last = -1;
           for (var a2 = 0; a2 <= A; a2++) {
-            var bb = Math.round(b0 + sl * a2), on = a2 < A && bb >= 0 && bb < B && thick[at(a2, bb)];
+            var bb = b0 + off[a2], on = a2 < A && bb >= 0 && bb < B && thick[a2 * sa + bb * sb];
             if (on) { if (start < 0) start = a2; last = a2; }
             else if (start >= 0 && (a2 === A || a2 - last > 2)) {
               if (last - start + 1 >= L2) {
                 found++;
                 for (var k = start; k <= last; k++) {
-                  var bk = Math.round(b0 + sl * k);
+                  var bk = b0 + off[k];
                   for (var d = -1; d <= 1; d++) if (bk + d >= 0 && bk + d < B) mark2[at(k, bk + d)] |= bit;
                 }
               }
@@ -589,6 +601,7 @@
    */
   function analyze(gray, net, opts) {
     opts = opts || {};
+    classifier();
     var target = (opts.target || ORDER).split('');
     var t = opts.threshold || 0.62;
     var progress = opts.onProgress || function () {};
@@ -729,7 +742,7 @@
         if (!u.box) return;
         var x = CL.normalize(u.mask, u.w, u.h, u.box, net.size, net.box), y = new Float32Array(x.length);
         for (var q = 0; q < x.length; q++) y[q] = x[x.length - 1 - q];
-        var a = CL.classify(net, x), b = CL.classify(net, y), ma = 0, mb = 0;
+        var a = cache['u' + segs.indexOf(s2) + ',1'] || CL.classify(net, x), b = CL.classify(net, y), ma = 0, mb = 0;
         for (q = 0; q < a.length; q++) { if (a[q] > ma) ma = a[q]; if (b[q] > mb) mb = b[q]; }
         vote += Math.log(mb + 1e-6) - Math.log(ma + 1e-6);
       });
@@ -761,7 +774,7 @@
     return out;
   }
 
-  /* ---------- notes: which characters to write again ---------- */
+  /* ---------- notes: which characters to rewrite ---------- */
 
   function review(an, opts) {
     opts = opts || {};
@@ -777,8 +790,8 @@
         if (g.probs) for (var i = 0; i < g.probs.length; i++) if (g.probs[i] > best) { best = g.probs[i]; bi = i; }
         var other = bi >= 0 ? net.labels[bi] : null;
         var same = other && (an.groups[g.ch] || []).indexOf(bi) >= 0;
-        if (other && !same && best > 0.6) g.issues.push({ code: 'looks-like', text: 'It looks more like "' + other + '".', other: other });
-        else g.issues.push({ code: 'unsure', text: "It doesn't look much like a \"" + g.ch + '".' });
+        if (other && !same && best > 0.6) g.issues.push({ code: 'looks-like', text: 'It looks a bit like "' + other + '", but it was kept.', other: other, soft: true });
+        else g.issues.push({ code: 'unsure', text: 'Hard to read, but it was kept.', soft: true });
       }
     });
     var flagged = an.glyphs.filter(function (g) { return g.missing || g.issues.some(function (s) { return !s.soft; }); });
@@ -841,30 +854,36 @@
     var gray = an.gray, A = an.frame.A, f = an.workF, t = opts.threshold || an.threshold, speckK = opts.speck == null ? 1 : opts.speck;
     var heights = an.glyphs.filter(function (g) { return !g.missing; }).map(function (g) { return (g.rect.y1 - g.rect.y0) * f; });
     var up = median(heights) < 70 ? 2 : 1; // small writing: cut at twice the photo's resolution for smoother outlines
+    var bgImg = { w: an.work.w, h: an.work.h, data: an.bg };
     an.glyphs.forEach(function (g) {
       if (g.missing) { g.cut = null; return; }
       var pad = Math.round(an.typH * 0.12) + 2, r = g.rect;
       var wx0 = r.x0 - pad, wy0 = r.y0 - pad, wx1 = r.x1 + pad, wy1 = r.y1 + pad; // work pixels
       var ow = Math.round((wx1 - wx0) * f * up), oh = Math.round((wy1 - wy0) * f * up);
-      var px = new Float32Array(ow * oh), member = new Uint8Array(ow * oh), ids = {};
+      var px = new Float32Array(ow * oh), member = new Uint8Array(ow * oh);
+      // work pixels next to one of this glyph's own components (and on its side of a split)
+      var maxId = 0;
+      g.comps.forEach(function (c) { if (c.id > maxId) maxId = c.id; });
+      var ids = new Uint8Array(maxId + 1);
       g.comps.forEach(function (c) { ids[c.id] = 1; });
-      var lab = an.labels, ww = an.work.w, wh = an.work.h;
+      var lab = an.labels, ww = an.work.w, wh = an.work.h, nw = wx1 - wx0, nh = wy1 - wy0, near = new Uint8Array(nw * nh);
+      for (var ny = 0; ny < nh; ny++) for (var nx = 0; nx < nw; nx++) {
+        var wxN = wx0 + nx, wyN = wy0 + ny;
+        if ((g.cut0 != null && wxN < g.cut0) || (g.cut1 != null && wxN >= g.cut1)) continue;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var qx = wxN + dx, qy = wyN + dy, lq;
+          if (qx >= 0 && qy >= 0 && qx < ww && qy < wh && (lq = lab[qy * ww + qx]) <= maxId && ids[lq]) { near[ny * nw + nx] = 1; dy = dx = 2; }
+        }
+      }
       for (var v = 0; v < oh; v++) {
         var Y = wy0 * f + (v + 0.5) / up, wyI = Math.floor(Y / f);
         for (var u = 0; u < ow; u++) {
           var X = wx0 * f + (u + 0.5) / up, i = v * ow + u;
-          var bgv = bilinear({ w: ww, h: wh, data: an.bg }, X / f, Y / f, 255);
+          var bgv = bilinear(bgImg, X / f, Y / f, 255);
           var val = bilinear(gray, A[0] * X + A[1] * Y + A[2], A[3] * X + A[4] * Y + A[5], bgv);
           px[i] = val / Math.max(bgv, 1);
-          // is this pixel near one of this glyph's own components (and on its side of a split)?
-          var wxI = Math.floor(X / f), near = 0;
-          if ((g.cut0 == null || wxI >= g.cut0) && (g.cut1 == null || wxI < g.cut1)) {
-            for (var dy = -1; dy <= 1 && !near; dy++) for (var dx = -1; dx <= 1 && !near; dx++) {
-              var qx = wxI + dx, qy = wyI + dy;
-              if (qx >= 0 && qy >= 0 && qx < ww && qy < wh && ids[lab[qy * ww + qx]]) near = 1;
-            }
-          }
-          member[i] = near;
+          var nxI = Math.floor(X / f) - wx0, nyI = wyI - wy0;
+          member[i] = nxI >= 0 && nyI >= 0 && nxI < nw && nyI < nh ? near[nyI * nw + nxI] : 0;
         }
       }
       var soft = blur3(px, ow, oh), mask = new Uint8Array(ow * oh);

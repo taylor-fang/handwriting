@@ -5,8 +5,27 @@
 (function () {
   'use strict';
   var FF = window.PaperHandFreeform, TR = window.PaperHandTrace, FB = window.PaperHandFont;
+  // headings switch to the owner's handwriting only once fonts/hand.woff has loaded (see index.html)
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load('20px "Owner Hand"').then(function (f) { if (f.length) document.documentElement.classList.add('hand'); }, function () {});
+  }
   var ORDER = FF.ORDER.split('');
   var MAX_SIDE = 3200; // photos are scaled down to this before anything else
+  // the font builder is only needed once there are letters, so it loads after the first photo is chosen
+  var OPENTYPE = { src: 'https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.min.js', integrity: 'sha384-3TaxGqyHrMuRIWY5Z5WHNIzgNRqGIUJE+mk6tm+g1wkm9Ux2kUyOLfy9AsNWXA6u' };
+  var opentypeLoad = null;
+  function loadOpentype() {
+    if (window.opentype) return Promise.resolve(window.opentype);
+    if (opentypeLoad) return opentypeLoad;
+    opentypeLoad = new Promise(function (resolve, reject) {
+      var el = document.createElement('script');
+      el.src = OPENTYPE.src; el.integrity = OPENTYPE.integrity; el.crossOrigin = 'anonymous';
+      el.onload = function () { resolve(window.opentype); };
+      el.onerror = function () { opentypeLoad = null; reject(new Error('opentype.js did not load')); };
+      document.head.appendChild(el);
+    });
+    return opentypeLoad;
+  }
   var NAMES = {
     '0': 'zero', '1': 'one', '2': 'two', '3': 'three', '4': 'four',
     '5': 'five', '6': 'six', '7': 'seven', '8': 'eight', '9': 'nine',
@@ -18,7 +37,7 @@
     fixes: [], // photos of rewritten letters
     override: {}, // ch -> { g, photo } from a rewrite photo
     kept: {}, // ch -> true: the writer is happy with it despite a note
-    redoAnyway: {}, // ch -> true: the writer wants to write it again
+    redoAnyway: {}, // ch -> true: the writer wants to rewrite it
     shown: null, // the photo drawn in "See what was found"
     sel: null,
     busy: false,
@@ -69,6 +88,7 @@
   async function readMain(file) {
     if (!file || state.busy) return;
     state.busy = true;
+    loadOpentype().catch(function () {}); // fetch it while the photo is read
     note('photoNote', '');
     showProgress(1, 0.02, 'Opening the photo');
     try {
@@ -96,7 +116,7 @@
     }
   }
 
-  // a photo of just the letters that needed writing again
+  // a photo of just the letters that needed rewriting
   async function readFix(file) {
     if (!file || state.busy || !state.main) return;
     var target = redoList();
@@ -147,7 +167,7 @@
     res.scale = res.capAdj && main.capPx ? main.capPx / res.capAdj : 1;
   }
 
-  /* ---------- which letters to write again ---------- */
+  /* ---------- which letters to rewrite ---------- */
 
   function active(ch) {
     if (state.override[ch]) return state.override[ch].g;
@@ -240,10 +260,10 @@
       t.el.classList.toggle('kept', !!state.kept[ch] && hasNotes);
       t.el.classList.toggle('new', !!state.override[ch]);
       t.el.classList.toggle('sel', state.sel === ch);
-      t.el.setAttribute('aria-label', ch + (g && g.cut ? '' : ', missing') + (redo ? ', write it again' : ''));
+      t.el.setAttribute('aria-label', ch + (g && g.cut ? '' : ', missing') + (redo ? ', rewrite' : ''));
     });
     var redo = redoList();
-    $('summary').textContent = 'Found ' + found + ' of ' + ORDER.length + ' letters and numbers.' + (redo.length ? ' ' + redo.length + ' to write again.' : '');
+    $('summary').textContent = 'Found ' + found + ' of ' + ORDER.length + ' letters and numbers.' + (redo.length ? ' ' + redo.length + ' to rewrite.' : '');
     $('redo').hidden = !redo.length;
     $('alldone').hidden = !!redo.length || found < ORDER.length;
     if (redo.length) {
@@ -251,14 +271,13 @@
       // one line per kind of problem, so a long list stays short on a phone
       var groups = [], byCode = {};
       var label = {
-        missing: "Couldn't find", unsure: 'Hard to read', 'cut-off': 'Cut off by the edge of the photo',
-        'same-size': 'As tall as their capitals (write them smaller)', manual: 'You chose to write again',
+        missing: "Couldn't find", 'cut-off': 'Cut off by the edge of the photo',
+        'same-size': 'As tall as their capitals (write them smaller)', manual: 'You chose to rewrite',
       };
       redo.forEach(function (ch) {
         var notes = notesFor(ch).filter(function (x) { return !x.soft; });
         if (!notes.length) notes = [{ code: 'manual' }];
         notes.forEach(function (x) {
-          if (x.code === 'looks-like') { groups.push({ text: ch + ' looks more like ' + x.other }); return; }
           if (!byCode[x.code]) { byCode[x.code] = { code: x.code, chars: [] }; groups.push(byCode[x.code]); }
           if (byCode[x.code].chars.indexOf(ch) < 0) byCode[x.code].chars.push(ch);
         });
@@ -299,9 +318,9 @@
     ul.innerHTML = '';
     if (!notes.length) { var li0 = document.createElement('li'); li0.textContent = 'Looks good.'; ul.appendChild(li0); }
     notes.forEach(function (s) { var li = document.createElement('li'); li.textContent = s.text; ul.appendChild(li); });
-    if (!(g && g.cut)) { var li2 = document.createElement('li'); li2.textContent = 'It will be left out of the font unless you write it again.'; ul.appendChild(li2); }
+    if (!(g && g.cut)) { var li2 = document.createElement('li'); li2.textContent = 'It will be left out of the font unless you rewrite it.'; ul.appendChild(li2); }
     var redo = needsRedo(ch);
-    $('detailRedo').textContent = redo ? "Don't write it again" : 'Write it again';
+    $('detailRedo').textContent = redo ? "Don't rewrite" : 'Rewrite';
     $('detailKeep').hidden = !(g && g.cut) || !notes.some(function (s) { return !s.soft; }) || !!state.kept[ch];
   }
 
@@ -409,7 +428,7 @@
 
   async function build() {
     if (!state.main) return;
-    if (!window.opentype) { unlock('step4'); note('fontNote', 'The font builder (opentype.js) did not load. Check your internet connection and reload the page.', 'warn'); return; }
+    try { await loadOpentype(); } catch (e) { unlock('step4'); note('fontNote', 'The font builder (opentype.js) did not load. Check your internet connection and try again.', 'warn'); return; }
     var seq = ++state.seq, want = state.want;
     state.ready = false;
     setDownloads(false);

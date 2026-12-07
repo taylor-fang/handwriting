@@ -12,7 +12,7 @@ Open the page (`index.html`, or wherever it is published) on your phone and foll
 
 1. **Write the alphabet.** On any paper, write `a` to `z`, then `A` to `Z`, then `0` to `9`, in that order, left to right, on as many lines as you like. Leave a little gap between letters.
 2. **Take a photo.** Tap *Take a photo* (or *Choose a photo* for one you already have). The page finds the writing, straightens it, splits it into letters and matches them to the alphabet.
-3. **Check the letters.** You see every letter at its real size. The page lists any it wants you to **write again**, and says why: it couldn't find one, one is hard to read or looks more like another letter, one runs off the edge of the photo, or a small letter is as tall as its capital (so `c` and `C` would look the same in the font). Write just those, in the order shown, on any paper, and take a photo of them: they replace the old ones, sized to match. Happy with a letter anyway? Tap it and choose *Keep it*. Tap any letter to write it again even if the page liked it.
+3. **Check the letters.** You see every letter at its real size. The page lists any it wants you to **rewrite**, and says why: it couldn't find one, one runs off the edge of the photo, or a small letter is as tall as its capital (so `c` and `C` would look the same in the font). A letter that is merely hard to read, or looks a bit like another one, is kept: its place in the alphabet already says what it is, so it only gets a note when you tap it. Write the listed letters, in the order shown, on any paper, and take a photo of them: they replace the old ones, sized to match. Happy with a letter anyway? Tap it and choose *Keep it*. Don't like how one came out? Tap it and choose *Rewrite*.
 4. **Try it, then download.** Type anything to see it in your handwriting, give your font a name, and download:
    - **PaperHand.css**, ready to drop into Paper (see below),
    - **a .woff file**, for websites,
@@ -61,11 +61,15 @@ To use it in other apps, open the .otf file and install it (on a Mac, double-cli
 
 There is nothing to install and no build step. Any of these work:
 
-- **Open `index.html`** straight from your computer in a browser. (Browsers don't allow background workers for files opened this way, so the page reads photos on the page itself; it works the same, but the page pauses for a moment.)
+- **Open `index.html`** straight from your computer in a browser. (Browsers don't allow background workers for files opened this way, so the page loads the classifier itself and reads photos on the page; it works the same, but the page pauses for a moment.)
 - **GitHub Pages:** in this repository's settings on GitHub, under Pages, publish from the main branch. The page is then online for anyone.
 - **Any static web host**, or `python3 -m http.server` in this folder.
 
-The page needs an internet connection once, to load [opentype.js](https://opentype.js.org) (version 1.3.4, from jsDelivr) which writes the font file, and the Inter typeface from Google Fonts.
+The page needs an internet connection once, to load [opentype.js](https://opentype.js.org) (version 1.3.4, from jsDelivr), which writes the font file. It loads only after a photo is chosen.
+
+**Small and fast.** The page's own scripts are about 95 KB. The classifier and its weights (about 130 KB) are downloaded by the background worker while you write, so the page itself never waits for them. Reading a photo takes about 1 second on a laptop; expect 2 to 4 on a phone. Text uses the system font, so nothing else is fetched. The scripts aren't minified: there is no build step, and a web host's gzip gets most of the way there.
+
+**Headings in your own handwriting.** Make your font with the page, download the WOFF, and save it as `fonts/hand.woff`. The page's headings then switch to it. Until that file exists they stay in the system font.
 
 ## How it works
 
@@ -75,8 +79,8 @@ The page relies on one thing only: the order the characters were written in. Tha
 - **Taking out printed lines.** Ruling, a grid or a margin as dark as the pen are found as long straight runs at any slope within 6 degrees of level or upright, and erased where they are thin. Strokes that cross a line, or are clearly darker than it, stay, so letters written on a line keep their bottoms.
 - **Straightening.** The photo is turned so its longest straight things run across (lines first), then so the rows of letter-sized pieces line up; rows are found by fitting a line through each row's centres, so a slight slope or a sheet photographed at an angle is fine. Upside down is caught by asking the classifier whether the biggest letters read better turned round.
 - **Pieces to characters.** Within a row, pieces that sit over each other (an `i` and its dot, a broken stroke) are joined. The rest are matched to the expected order by dynamic programming: each piece, pair or three of neighbouring pieces can be one character, a too-wide piece can be cut in two at its thinnest column (touching letters), a stray mark can be skipped, and a character can be missing. Each choice costs `-log p` from the classifier, so the cheapest path is the most likely reading.
-- **The classifier.** A tiny CNN (5 convolutions, about 94,000 weights, 190 KB as float16 inside `js/model-weights.js`) trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) byclass, 700,000 handwritten letters and digits. It runs in plain JavaScript (`js/classify.js`), a few milliseconds per letter. Shapes that are the same letter in two sizes (`c`/`C`, `o`/`O`/`0`, `l`/`I`/`1` and others) are scored together, since the order says which is which. See `tools/train_classifier.py`.
-- **Notes.** A character gets a note when it is missing, when the classifier gives it less than a 6% chance (or is confident it is something else), when it touches the edge of the photo, or when a small letter is more than 90% as tall as its capital.
+- **The classifier.** A tiny CNN (5 convolutions, about 94,000 weights, stored as int8 with a scale per channel: 124 KB inside `js/model-weights.js`) trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) byclass, 700,000 handwritten letters and digits. It runs in plain JavaScript (`js/classify.js`), a few milliseconds per letter. Shapes that are the same letter in two sizes (`c`/`C`, `o`/`O`/`0`, `l`/`I`/`1` and others) are scored together, since the order says which is which. See `tools/train_classifier.py`.
+- **Notes.** A character is listed to rewrite when it is missing, when it touches the edge of the photo, or when a small letter is more than 90% as tall as its capital. When the classifier gives it less than a 6% chance (or is confident it is something else), or it touches a neighbour, it only gets a soft note: it is kept.
 - **Cutting out and tracing.** Each character is cut from the full-size photo (at twice its resolution when the writing is small), thresholded against the local paper again, cleaned of specks and pinholes, and traced into smooth outlines (`js/trace.js`), as before.
 - **Sizing.** One scale for the whole font: the median capital becomes 700 units tall. A rewrite photo is scaled to match by comparing its letters with how tall the same kinds of letters were in the first photo.
 - **Building the font.** As before: opentype.js writes the font, and the page wraps it as WOFF. Vertical metrics match Paper's own font (ascender 900, descender -300).
@@ -93,6 +97,7 @@ The files:
 | `js/engine.js`, `js/worker.js` | Runs the reading in a Web Worker, so a phone stays responsive |
 | `js/trace.js` | Ink to smooth outlines |
 | `js/font.js` | Outlines to a font, WOFF and CSS |
+| `fonts/hand.woff` | Optional: the site owner's handwriting, used for the headings |
 | `template.html`, `js/template-app.js`, `js/layout.js`, `js/imaging.js`, `template/` | The older printed-template page |
 | `tools/train_classifier.py` | Trains the classifier on EMNIST |
 | `tools/build-template.js` | Rebuilds `template/` from `js/layout.js` |
@@ -121,10 +126,10 @@ The template page keeps its own test, `test/e2e.js` with `test/make_sample.py` (
 
 ## Limitations
 
-- **Order matters.** The page matches what it finds to a to z, A to Z, 0 to 9 in reading order. Letters written out of order, in columns, or with extra words in between will be matched wrongly (and mostly flagged).
+- **Order matters.** The page matches what it finds to a to z, A to Z, 0 to 9 in reading order. Letters written out of order, in columns, or with extra words in between will be matched wrongly. Since hard-to-read letters are kept rather than flagged, a mix-up like this can now slip through: check the tiles.
 - **Print, not joined-up writing.** Each character has to be a separate piece of ink, or close to it. Two touching letters can be cut apart; a whole word of cursive cannot.
-- **Tested on synthetic photos.** The tests use nine handwriting-style fonts and real EMNIST handwriting, laid out and photographed by a script, not real handwriting on a real phone. On 52 such photos (lined, squared, dotted and plain paper, dark ruling, tilted, sideways, upside down, touching letters, too-close crops), 99.7% of characters were placed correctly and a median of 2 per photo were flagged to write again. Real photos will turn up cases these don't.
-- **The classifier learned from American writers.** EMNIST comes from US census forms and students. Letter shapes far from those (a continental 1 or 7, a crossed z) can get "hard to read" notes; *Keep it* overrides them.
+- **Tested on synthetic photos.** The tests use nine handwriting-style fonts and real EMNIST handwriting, laid out and photographed by a script, not real handwriting on a real phone. On 53 such photos (lined, squared, dotted and plain paper, dark ruling, tilted, sideways, upside down, touching letters, too-close crops), 99.7% of characters were placed correctly, and 32 of the 53 needed nothing rewritten. Real photos will turn up cases these don't.
+- **The classifier learned from American writers.** EMNIST comes from US census forms and students. Letter shapes far from those (a continental 1 or 7, a crossed z) can get "hard to read" notes. They are kept anyway, so this only matters if one was matched to the wrong place.
 - **One shape per character,** and no kerning, as before.
 - **Characters:** a to z, A to Z and 0 to 9. The punctuation marks from the template page are not read from free writing yet.
 - **Ink, not pressure.** Strokes are traced as solid shapes. Very light or very thin pens may need the Ink slider moved right.

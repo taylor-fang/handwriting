@@ -70,13 +70,18 @@ function check(name, ok, detail) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  // fonts/hand.woff (the owner's handwriting for the headings) is optional, so its 404 is fine
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    if (/status of 404|ERR_FILE_NOT_FOUND/.test(m.text()) && m.location() && /fonts\/hand\.woff$/.test(m.location().url || '')) return;
+    errors.push(m.text());
+  });
   const otjs = opentypeLocal();
   await context.route(OPENTYPE_URL, (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: otjs, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
 
   await page.goto(url);
-  check('opentype.js loaded (integrity hash matches)', await page.evaluate(() => !!window.opentype));
+  check('opentype.js waits until a photo is chosen', await page.evaluate(() => !window.opentype));
   check('page fits a phone screen (no sideways scroll)', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await page.screenshot({ path: path.join(outDir, '1-start.png'), fullPage: true });
   const inWorker = await page.evaluate(() => window.PaperHand.state.engine.inWorker);
@@ -152,6 +157,7 @@ function check(name, ok, detail) {
     for (let i = 0; i < f.glyphs.length; i++) { const g = f.glyphs.get(i); if (g.unicode && g.path.commands.length) have.push(String.fromCharCode(g.unicode)); }
     return { have: have.join(''), cssStart: s.css.slice(0, 90), cssKb: Math.round(s.css.length / 1024) };
   });
+  check('opentype.js loaded (integrity hash matches)', await page.evaluate(() => !!window.opentype));
   check('font has the letters found', font.have.length >= main.found.length, `${font.have.length} glyphs`);
   check('PaperHand.css has the shape Paper expects', /^@font-face \{ font-family: "Paper Hand"; src: url\(data:font\/woff;base64,/.test(font.cssStart), `${font.cssKb} KB`);
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#getCss')]);
