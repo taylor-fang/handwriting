@@ -876,7 +876,7 @@
 
   /*
    * extract(an, opts): for every found glyph, g.cut = { mask, w, h, box, baseline } at full
-   * resolution (or 2x when the writing is small), cleaned like the template's boxes were.
+   * resolution (or 2x when the writing is small), cleaned of ruled lines and specks.
    *   opts: { threshold (0..1, how dark counts as ink), speck (0..1.5) }
    */
   function extract(an, opts) {

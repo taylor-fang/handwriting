@@ -29,8 +29,6 @@ Letters keep their real size and position: capitals stay taller than small lette
 - **Straight from above.** A little tilt is fine; so is a sideways or upside-down photo.
 - **Get all the writing in, and close enough.** Fill the picture with the writing rather than the whole table.
 
-Have a printed Paper Hand template from an earlier version? It still works: open `template.html`.
-
 ## Use your font in Paper
 
 Paper keeps its handwriting font in one file: `app/assets/PaperHand.css`.
@@ -98,9 +96,7 @@ The files:
 | `js/trace.js` | Ink to smooth outlines |
 | `js/font.js` | Outlines to a font, WOFF and CSS |
 | `fonts/hand.woff` | The site owner's handwriting font (inlined into `index.html`) |
-| `template.html`, `js/template-app.js`, `js/layout.js`, `js/imaging.js`, `template/` | The older printed-template page |
 | `tools/train_classifier.py` | Trains the classifier on EMNIST |
-| `tools/build-template.js` | Rebuilds `template/` from `js/layout.js` |
 | `test/` | Synthetic photo makers and end-to-end tests |
 
 ## Development
@@ -122,8 +118,6 @@ To retrain the classifier, download EMNIST's `gzip.zip`, unzip the four `emnist-
 python3 tools/train_classifier.py EMNIST_DIR --epochs 8
 ```
 
-The template page keeps its own test, `test/e2e.js` with `test/make_sample.py` (see the comments at the top of each). Changing the template layout? Edit `js/layout.js`, then rebuild the template files with `node tools/build-template.js`.
-
 ## Limitations
 
 - **Order matters.** The page matches what it finds to A to Z, a to z, 0 to 9 (or a to z first) in reading order. Whole rows before or after the alphabet are skipped, but a page full of other writing, drawings or a busy background still confuses it: photograph just the alphabet. Letters written out of order, in columns, or with extra words in between will be matched wrongly. Since hard-to-read letters are kept rather than flagged, a mix-up like this can now slip through: check the tiles.
@@ -131,7 +125,7 @@ The template page keeps its own test, `test/e2e.js` with `test/make_sample.py` (
 - **Tested on synthetic photos.** The tests use nine handwriting-style fonts and real EMNIST handwriting, laid out and photographed by a script, not real handwriting on a real phone. On 53 such photos (lined, squared, dotted and plain paper, dark ruling, tilted, sideways, upside down, touching letters, too-close crops), 99.7% of characters were placed correctly, and 48 of the 53 needed nothing rewritten. One real photo so far (lined notepad, ballpoint pen): all 62 placed correctly. Real photos will turn up cases these don't.
 - **The classifier learned from American writers.** EMNIST comes from US census forms and students. Letter shapes far from those (a continental 1 or 7, a crossed z) can get "hard to read" notes. They are kept anyway, so this only matters if one was matched to the wrong place.
 - **One shape per character,** and no kerning, as before.
-- **Characters:** a to z, A to Z and 0 to 9. The punctuation marks from the template page are not read from free writing yet.
+- **Characters:** a to z, A to Z and 0 to 9. Punctuation is not read yet.
 - **Ink, not pressure.** Strokes are traced as solid shapes. Very light or very thin pens may need the Ink slider moved right.
 
 ## License
