@@ -9,7 +9,7 @@
  * Web Worker), or from disk with --file (the on-page fallback). Uploads the photo, checks the
  * letters found against truth.json, then writes the letters the page asks for with
  * make_freeform.py --chars, uploads that as the rewrite photo, and checks that they were
- * taken in, the font builds, every found letter is in it, and PaperHand.css downloads.
+ * taken in, the font builds, every found letter is in it, and handwriting.otf downloads.
  * Screenshots go to OUT_DIR. Needs Playwright with Chromium, Python with Pillow and numpy.
  */
 'use strict';
@@ -153,15 +153,15 @@ function check(name, ok, detail) {
   const font = await page.evaluate(() => {
     const s = window.PaperHand.state, f = s.built.font, have = [];
     for (let i = 0; i < f.glyphs.length; i++) { const g = f.glyphs.get(i); if (g.unicode && g.path.commands.length) have.push(String.fromCharCode(g.unicode)); }
-    return { have: have.join(''), cssStart: s.css.slice(0, 90), cssKb: Math.round(s.css.length / 1024) };
+    return { have: have.join(''), family: f.names.fontFamily.en };
   });
   check('opentype.js loaded (integrity hash matches)', await page.evaluate(() => !!window.opentype));
   check('font has the letters found', font.have.length >= main.found.length, `${font.have.length} glyphs`);
-  check('PaperHand.css has the shape Paper expects', /^@font-face \{ font-family: "Paper Hand"; src: url\(data:font\/woff;base64,/.test(font.cssStart), `${font.cssKb} KB`);
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#getCss')]);
-  const cssPath = path.join(outDir, 'PaperHand.css');
-  await download.saveAs(cssPath);
-  check('PaperHand.css downloads', fs.statSync(cssPath).size > 2000);
+  check('the font is named Handwriting', font.family === 'Handwriting', font.family);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#getOtf')]);
+  const otfPath = path.join(outDir, download.suggestedFilename());
+  await download.saveAs(otfPath);
+  check('handwriting.otf downloads', download.suggestedFilename() === 'handwriting.otf' && fs.statSync(otfPath).size > 2000, `${Math.round(fs.statSync(otfPath).size / 1024)} KB`);
   await page.locator('#step4').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(outDir, '5-font.png'), fullPage: true });
 

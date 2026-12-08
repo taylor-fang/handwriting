@@ -78,7 +78,7 @@
     // a word space a little narrower than a typical small letter, like Paper's own font (340 next to an x of 454)
     if (advances.length) space.advanceWidth = Math.max(200, Math.min(480, Math.round(median(advances) * 0.72)));
 
-    var family = (opts.familyName || 'Paper Hand').trim() || 'Paper Hand';
+    var family = (opts.familyName || 'Handwriting').trim() || 'Handwriting';
     var font = new opentype.Font({
       familyName: family,
       styleName: 'Regular',

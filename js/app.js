@@ -37,7 +37,7 @@
     shown: null, // the photo drawn in "See what was found"
     sel: null,
     busy: false,
-    threshold: 0.62, speck: 1, spacing: 45, name: 'Paper Hand',
+    threshold: 0.62, speck: 1, spacing: 45, name: 'Handwriting',
     built: null, otf: null, woff: null, css: null, face: null, seq: 0, want: 0, ready: false,
   };
 
@@ -451,15 +451,14 @@
     document.fonts.add(face);
     if (state.face) document.fonts.delete(state.face);
     state.face = face;
-    state.built = built; state.otf = otf; state.woff = woff; state.css = FB.css(woff, 'Paper Hand');
+    state.built = built; state.otf = otf; state.woff = woff;
     var stack = '"' + family + '", Inter, sans-serif';
     $('try').style.fontFamily = stack;
-    fitTextarea();
-    document.querySelector('.paperbar').style.setProperty('--built', stack);
     unlock('step4');
+    fitTextarea(); // after unlock: a hidden textarea has no height to measure
     setDownloads(true);
     var n = built.font.glyphs.length - 2, missing = ORDER.length - n;
-    note('fontNote', 'Font ready: ' + n + ' characters' + (missing > 0 ? ' (' + missing + ' still missing, they will show in a fallback font)' : '') + '. PaperHand.css is ' + Math.round(state.css.length / 1024) + ' KB.', missing > 0 ? 'warn' : 'ok');
+    note('fontNote', 'Font ready: ' + n + ' characters' + (missing > 0 ? ' (' + missing + ' still missing, they will show in a fallback font)' : '') + '.', missing > 0 ? 'warn' : 'ok');
     state.ready = want === state.want; // false if more changes came in meanwhile
     document.dispatchEvent(new CustomEvent('paperhand:built'));
   }
@@ -467,14 +466,10 @@
   function fitTextarea() {
     var t = $('try');
     t.style.height = 'auto';
-    t.style.height = (t.scrollHeight + 4) + 'px';
+    t.style.height = (t.scrollHeight + t.offsetHeight - t.clientHeight + 2) + 'px'; // + the frame
   }
 
-  function setDownloads(on) { ['getCss', 'getWoff', 'getOtf'].forEach(function (id) { $(id).disabled = !on; }); }
-
-  function slug(name) {
-    return (name || 'Paper Hand').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'PaperHand';
-  }
+  function setDownloads(on) { ['getWoff', 'getOtf'].forEach(function (id) { $(id).disabled = !on; }); }
 
   function save(filename, data, type) {
     var url = URL.createObjectURL(new Blob([data], { type: type }));
@@ -508,18 +503,11 @@
     $('speckOut').textContent = state.speck.toFixed(1);
     recutSoon();
   });
-  $('spacing').addEventListener('input', function (e) {
-    state.spacing = +e.target.value;
-    $('spacingOut').textContent = state.spacing;
-    rebuildSoon();
-  });
   $('try').addEventListener('input', fitTextarea);
   window.addEventListener('resize', debounce(fitTextarea, 100));
-  $('name').addEventListener('input', function (e) { state.name = e.target.value; rebuildSoon(); });
 
-  $('getCss').addEventListener('click', function () { if (state.css) save('PaperHand.css', state.css, 'text/css'); });
-  $('getWoff').addEventListener('click', function () { if (state.woff) save(slug(state.name) + '.woff', state.woff, 'font/woff'); });
-  $('getOtf').addEventListener('click', function () { if (state.otf) save(slug(state.name) + '.otf', state.otf, 'font/otf'); });
+  $('getWoff').addEventListener('click', function () { if (state.woff) save('handwriting.woff', state.woff, 'font/woff'); });
+  $('getOtf').addEventListener('click', function () { if (state.otf) save('handwriting.otf', state.otf, 'font/otf'); });
 
   window.PaperHand = { state: state, readMain: readMain, readFix: readFix, redoList: redoList, build: build };
 })();

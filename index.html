@@ -64,7 +64,6 @@
   /* everything below the drawing lines up with it: text starts where the drawn text does */
   .in { padding: 0 calc(var(--u) * 50) 0 calc(var(--u) * 140); }
   .step { margin-top: var(--sp); }
-  .step + .step { margin-top: calc(var(--sp) * 2); }
   .waiting { display: none; }
   .steps { width: calc(var(--u) * 855); margin: 0 auto; }
 
@@ -85,7 +84,7 @@
   .btn:active { transform: translateY(1px); }
   @media (hover: hover) { .btn:hover { background: rgba(0,0,0,.05); background-clip: padding-box; } }
   .btn:disabled { opacity: .4; cursor: default; }
-  .btn:focus-visible, input:focus-visible, textarea:focus-visible, .tile:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .btn:focus-visible, textarea:focus-visible, .tile:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
   .progress { margin: 10px 0 4px; display: none; }
   .progress.on { display: block; }
@@ -135,14 +134,10 @@
   input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 3px solid var(--pen); border-radius: 48% 55% 50% 45%; background: var(--paper); }
   .seen { width: 100%; height: auto; display: block; border: 1px solid #8d8a82; margin-top: 8px; background: #fff; touch-action: manipulation; }
 
-  label.field { display: block; font: calc(var(--u) * 36)/var(--sp) var(--hand); margin: 0; }
-  .controls, .paperbar, .muted { position: relative; }
-  input[type=text], textarea { width: 100%; font: 26px/1.3 var(--hand); padding: 4px 8px; border: 9px solid transparent; border-image: var(--frame) 12 / 8px stretch; background: transparent; color: var(--ink); }
-  input[type=text]:focus, textarea:focus { outline: none; border-image-width: 10px; }
+  .controls, .muted { position: relative; }
+  textarea { width: 100%; font: 26px/1.3 var(--hand); padding: 4px 8px; border: 9px solid transparent; border-image: var(--frame) 12 / 8px stretch; background: transparent; color: var(--ink); }
+  textarea:focus { outline: none; border-image-width: 10px; }
   textarea.try { min-height: 110px; overflow: hidden; font-size: 34px; line-height: 1.25; resize: none; }
-  .paperbar { border: 9px solid transparent; border-image: var(--frame) 12 / 8px stretch; padding: 8px 10px; margin: 8px 0 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; }
-  .paperbar .k { font: 400 24px/1 var(--built, serif); text-transform: uppercase; letter-spacing: .03em; color: rgba(0, 0, 0, .9); margin: 4px 0 6px; }
-  .paperbar .v { font: 15px/1.4 "Times New Roman", Times, serif; color: #333; }
   code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: rgba(0,0,0,.06); padding: 1px 4px; border-radius: 4px; }
   @media (min-width: 600px) {
     .tiles { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); }
@@ -224,32 +219,12 @@
   <section class="step waiting" id="step4">
     <h2><span class="n">4 -</span>Try it, then download</h2>
     <div class="in">
-      <label class="field" for="try">Type anything</label>
-      <textarea class="try" id="try" spellcheck="false" autocapitalize="off">The quick brown fox jumps over the lazy dog
-Pack my box with 5 dozen jugs</textarea>
-      <div class="controls">
-        <label for="spacing">Letter spacing</label><input type="range" id="spacing" min="0" max="160" step="5" value="45"><output id="spacingOut">45</output>
-      </div>
-      <p class="muted" style="margin-bottom:0">How it looks as Paper's side bar labels:</p>
-      <div class="paperbar" aria-hidden="true">
-        <div><div class="k">Notes</div><div class="v">Ask about the river scene</div></div>
-        <div><div class="k">To do</div><div class="v">Draft chapter two</div></div>
-        <div><div class="k">Papers</div><div class="v">Morning pages</div></div>
-        <div><div class="k">Font</div><div class="v">Times</div></div>
-      </div>
-      <label class="field" for="name">Font name</label>
-      <input type="text" id="name" value="Paper Hand" autocomplete="off">
+      <textarea class="try" id="try" spellcheck="false" autocapitalize="off" aria-label="Type to try your handwriting">The quick brown fox jumps over the lazy dog</textarea>
       <div class="row">
-        <button class="btn primary big" id="getCss" type="button" disabled>PaperHand.css</button>
-        <button class="btn big" id="getWoff" type="button" disabled>Font (.woff)</button>
-        <button class="btn big" id="getOtf" type="button" disabled>Font (.otf)</button>
+        <button class="btn primary big" id="getOtf" type="button" disabled>handwriting.otf</button>
+        <button class="btn big" id="getWoff" type="button" disabled>handwriting.woff</button>
       </div>
       <p class="note" id="fontNote"></p>
-      <details>
-        <summary>Using it in Paper</summary>
-        <p>Paper's side bar labels use a font called Paper Hand, stored in one file: <code>app/assets/PaperHand.css</code>. Replace that file with the <code>PaperHand.css</code> you download here (keep the name), then reload Paper. The CSS file always calls the font "Paper Hand" so Paper finds it; the name above goes inside the font files.</p>
-        <p>Elsewhere, use the .woff with your own <code>@font-face</code> rule, or install the .otf on your computer.</p>
-      </details>
     </div>
   </section>
 

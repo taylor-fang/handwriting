@@ -13,10 +13,7 @@ Open the page (`index.html`, or wherever it is published) on your phone and foll
 1. **Write the alphabet.** On any paper, write `A` to `Z`, then `a` to `z`, then `0` to `9`, left to right, on as many lines as you like. Small letters first works too: the page tries both orders. A title line above the alphabet, or a note below it, is skipped. Leave a little gap between letters.
 2. **Take a photo.** Tap *camera* (or *choose a photo* for one you already have). The page finds the writing, straightens it, splits it into letters and matches them to the alphabet.
 3. **Check the letters.** You see every letter at its real size. The page lists any it wants you to **rewrite**, and says why: it couldn't find one, or one runs off the edge of the photo. A small letter written as tall as its capital (so `c` and `C` would look the same) is shrunk to match your other small letters, and a capital written as small as its small letter is enlarged; tap it to see the note. A letter that is merely hard to read, or looks a bit like another one, is kept: its place in the alphabet already says what it is, so it only gets a note when you tap it. Write the listed letters, in the order shown, on any paper, and take a photo of them: they replace the old ones, sized to match. Happy with a letter anyway? Tap it and choose *Keep it*. Don't like how one came out? Tap it and choose *Rewrite*.
-4. **Try it, then download.** Type anything to see it in your handwriting, give your font a name, and download:
-   - **PaperHand.css**, ready to drop into Paper (see below),
-   - **a .woff file**, for websites,
-   - **an .otf file**, to install on your computer.
+4. **Try it, then download.** Type anything to see it in your handwriting, then download **handwriting.otf** (to install on your computer) or **handwriting.woff** (for websites). The font is always named "Handwriting".
 
 Letters keep their real size and position: capitals stay taller than small letters, and descenders stay below the line, because each row's baseline is found from the letters that sit on it.
 
@@ -31,15 +28,13 @@ Letters keep their real size and position: capitals stay taller than small lette
 
 ## Use your font in Paper
 
-Paper keeps its handwriting font in one file: `app/assets/PaperHand.css`.
+Paper keeps its handwriting font in `app/assets/PaperHand.css`. Put `handwriting.woff` next to it and replace that file's contents with:
 
-1. Download **PaperHand.css** from step 5.
-2. Replace `app/assets/PaperHand.css` in your copy of Paper with it. Keep the file name exactly the same.
-3. Reload Paper. The side bar labels are now in your handwriting.
+```css
+@font-face { font-family: "Paper Hand"; src: url("handwriting.woff") format("woff"); }
+```
 
-The downloaded file has the same shape as Paper's own: one `@font-face` rule that names the font "Paper Hand" and contains the whole font inline, so nothing else needs to change. The name you type in step 5 goes inside the font files; the CSS always says "Paper Hand" so that Paper finds it.
-
-Paper shows its side bar labels in capitals, so your capital letters matter most there.
+Reload Paper: the side bar labels are now in your handwriting. They are shown in capitals, so your capital letters matter most there.
 
 ## Use your font anywhere else
 
@@ -47,10 +42,10 @@ On a website, put the .woff next to your page and add:
 
 ```css
 @font-face {
-  font-family: "My Hand";
-  src: url("My-Hand.woff") format("woff");
+  font-family: "Handwriting";
+  src: url("handwriting.woff") format("woff");
 }
-body { font-family: "My Hand", serif; }
+body { font-family: "Handwriting", serif; }
 ```
 
 To use it in other apps, open the .otf file and install it (on a Mac, double-click it and choose Install Font).
